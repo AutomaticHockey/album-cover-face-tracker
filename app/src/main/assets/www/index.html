@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Album Hands</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+<video id="cam" playsinline muted></video>
+
+<div id="hint" role="status"></div>
+
+<nav id="bar" hidden>
+  <button id="b-style">Style</button>
+  <button id="b-clear">Clear</button>
+  <button id="b-flip">Flip</button>
+  <button id="b-quality">Quality</button>
+</nav>
+
+<section id="intro">
+  <h1>Album Hands</h1>
+  <ul>
+    <li><b>Both hands up</b> to stretch the frame</li>
+    <li><b>Pinch both hands</b> to drop the cover</li>
+    <li><b>Bring your hands together</b> to change style</li>
+  </ul>
+  <button id="start">Start camera</button>
+  <p id="note">Prop your phone up sideways. Video never leaves this phone.</p>
+</section>
+<script type="module" src="main.js"></script>
+</body>
+</html>

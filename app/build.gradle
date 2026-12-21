@@ -1,0 +1,44 @@
+plugins { id 'com.android.application' }
+
+def buildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'com.lucas.albumhands'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.lucas.albumhands'
+        minSdk 26
+        targetSdk 35
+        versionCode buildNumber
+        versionName "0.1.${buildNumber}"
+    }
+    signingConfigs {
+        // Shared test key so each new build installs over the last one. Not for store releases.
+        personal {
+            storeFile file('personal.keystore')
+            storePassword 'android'
+            keyAlias 'personal'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        release { signingConfig signingConfigs.personal }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += ['task', 'tflite'] }
+    lint { checkReleaseBuilds false }
+}
+
+// The MediaPipe runtime comes from npm, so catch a missing copy early.
+tasks.named('preBuild') {
+    doFirst {
+        if (!file('src/main/assets/www/vendor/vision.js').exists())
+            throw new GradleException('Run "npm ci && npm run assets" first.')
+    }
+}
+
+dependencies { implementation 'androidx.webkit:webkit:1.12.1' }

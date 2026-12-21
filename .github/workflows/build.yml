@@ -1,0 +1,29 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17, cache: gradle }
+      - run: npm ci
+      - run: npm test
+      - run: npm run assets
+      - run: ./gradlew assembleRelease --no-daemon
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk album-hands.apk
+          gh release create "v0.1.$GITHUB_RUN_NUMBER" album-hands.apk --target "$GITHUB_SHA" --title "Album Hands 0.1.$GITHUB_RUN_NUMBER" --notes "Download album-hands.apk and open it on your phone."

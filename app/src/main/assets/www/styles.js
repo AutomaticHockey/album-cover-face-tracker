@@ -1,0 +1,91 @@
+// Three original cover looks. `side` lines appear in front of you, `title` behind you.
+export const STYLES = [
+  { name: 'Paper Sun', title: ['PAPER', 'SUN'], side: 'side a, first light', font: '900 270px Georgia,"Noto Serif",serif' },
+  { name: 'Violet Static', title: ['violet', 'static'], side: 'recorded after midnight', font: '900 260px system-ui,sans-serif' },
+  { name: 'Last Tram', title: ['LAST', 'TRAM'], side: 'line 9 / no return', font: '700 310px "Roboto Condensed","Arial Narrow",sans-serif' },
+];
+
+/** Red channel: big title. Blue: caption label. Green: caption text. */
+export function drawTitle(g, s, n) {
+  g.globalCompositeOperation = 'lighter';
+  g.fillStyle = '#000'; g.fillRect(0, 0, n, n);
+  g.fillStyle = '#f00'; g.textBaseline = 'alphabetic'; g.font = s.font;
+  const width = Math.max(...s.title.map(t => g.measureText(t).width));
+  const k = (n * 0.88) / width, px = parseFloat(s.font.match(/(\d+)px/)[1]);
+  g.save(); g.scale(k, 1);
+  s.title.forEach((t, i) => g.fillText(t, (n * 0.06) / k, n * 0.08 + px * 0.78 + i * px * 0.92));
+  g.restore();
+  g.font = '600 40px system-ui,sans-serif';
+  g.fillStyle = '#00f'; g.fillRect(n * 0.06, n * 0.895, g.measureText(s.side).width + 36, 68);
+  g.fillStyle = '#0f0';
+  g.fillText(s.side, n * 0.06 + 18, n * 0.895 + 47);
+}
+
+export const STYLE_GLSL = `
+// 0: warm screen print. Ink dots for you, slow sunburst behind.
+vec3 paperSun(vec2 q, vec3 ink, float side){
+  vec3 paper=vec3(.95,.90,.78), coral=vec3(.93,.42,.30), teal=vec3(.05,.27,.30);
+  vec2 c=q-vec2(0.,.08); float a=atan(c.y,c.x)+uTime*.05, r=length(c);
+  float ray=smoothstep(-.06,.06,sin(a*18.));
+  vec3 bg=mix(paper,mix(coral,vec3(.97,.70,.36),smoothstep(.2,.9,r)),ray*smoothstep(.16,.2,r));
+  bg=mix(bg,coral,1.-smoothstep(.29,.295,r));
+  bg=mix(bg,teal,ink.r);
+  float m=person(vS), l=luma(cam(vS));
+  l=smoothstep(.08,.85,l);
+  float cells=70.; mat2 R=mat2(.866,.5,-.5,.866);
+  vec2 g=fract(R*q*cells)-.5; float dotR=sqrt(1.-l)*.74;
+  float aa=cells/side*1.2;
+  float d=1.-smoothstep(dotR-aa,dotR+aa,length(g));
+  vec3 me=mix(paper,teal,d);
+  me=mix(me,coral,.35*smoothstep(.25,.55,l)*(1.-smoothstep(.55,.8,l)));
+  float mOff=person(vS+vec2(5.,-3.)*uTexel);     // slightly misprinted edge
+  vec3 c0=mix(bg,coral*.8,mOff*(1.-m)); c0=mix(c0,me,m);
+  c0=mix(mix(c0,teal,ink.b),paper,ink.g);
+  return c0-(hash(floor(vS*uRes))-.5)*.07;
+}
+// 1: tape-warped duotone with rings pulsing out from you.
+vec3 violetStatic(vec2 q, vec3 ink, float side){
+  float row=floor(q.y*90.), jump=step(.965,hash(vec2(row,floor(uTime*9.))));
+  float slip=(sin(q.y*9.+uTime*1.7)*2.5+jump*26.)*uTexel.x;
+  vec2 s=vS+vec2(slip,0.);
+  float m=person(s), r=length(q-vec2(0.,-.02));
+  vec3 night=vec3(.10,.03,.22), violet=vec3(.42,.16,.78), pink=vec3(.98,.42,.66), pale=vec3(1.,.93,.74);
+  float ring=.5+.5*sin(r*46.-uTime*2.4);
+  vec3 bg=mix(night,violet,smoothstep(.35,.65,ring)*(1.-r*.75)*(1.+uBeat));
+  bg=mix(bg,pink,ink.r*.92);
+  float l=smoothstep(.05,.9,luma(cam(s)));
+  float lr=smoothstep(.05,.9,luma(cam(s+vec2(6.*uTexel.x,0.))));
+  vec3 me=mix(night,violet,smoothstep(0.,.35,l));
+  me=mix(me,pink,smoothstep(.3,.65,lr)); me=mix(me,pale,smoothstep(.65,.95,l));
+  float e=0.; for(int i=0;i<8;i++){ float a=float(i)*.785; e+=person(s+vec2(cos(a),sin(a))*9.*uTexel); }
+  vec3 c=mix(bg,pale,(1.-m)*smoothstep(0.,1.,e/8.)*.9);
+  c=mix(c,me,m); c=mix(mix(c,night,ink.b),pale,ink.g);
+  return c*(.93+.07*sin(vS.y*uRes.y*1.6))+(hash(vS*uRes+uTime)-.5)*.09;
+}
+// 2: contour lines over a dark street of passing window lights.
+vec3 lastTram(vec2 q, vec3 ink, float side){
+  vec3 ink0=vec3(.02,.06,.08), glass=vec3(.05,.24,.28), lime=vec3(.80,.98,.42), amber=vec3(1.,.62,.22);
+  vec3 bg=mix(ink0,glass,smoothstep(.6,-.5,q.y));
+  for(int i=0;i<3;i++){
+    float f=float(i), sp=.18+.14*f, w=5.-f; vec2 p=vec2(q.x*w+uTime*sp*w,q.y*w*1.7+f*.5);
+    vec2 id=floor(p), g=abs(fract(p)-.5); float on=step(.62,hash(id+f*7.));
+    float win=(1.-smoothstep(.26,.34+.05*f,g.x))*(1.-smoothstep(.16,.24+.05*f,g.y));
+    bg+=mix(amber,lime*.7,hash(id+3.))*win*on*(.16+.10*f)*smoothstep(.55,.0,abs(q.y+.05));
+  }
+  bg=mix(bg,lime,ink.r);
+  float m=person(vS);
+  vec2 t=2.5*uTexel;
+  float l=(luma(cam(vS))*2.+luma(cam(vS+vec2(t.x,0.)))+luma(cam(vS-vec2(t.x,0.)))+luma(cam(vS+vec2(0.,t.y)))+luma(cam(vS-vec2(0.,t.y))))/6.;
+  float k=l*9.-uTime*.12, line=abs(fract(k)-.5), fw=max(fwidth(k),.02);
+  vec3 me=mix(ink0,glass*1.7,smoothstep(.05,.8,l));
+  me=mix(me,amber*.8,smoothstep(.62,.95,l)*.55);
+  me=mix(me,lime,(1.-smoothstep(.0,fw*1.6+.03,line))*.95*(1.-smoothstep(.5,1.6,fw)));
+  vec3 c=mix(bg,me,m);
+  float edge=smoothstep(.05,.5,m)*(1.-smoothstep(.5,.95,m)); c=mix(c,lime,edge);
+  return mix(mix(c,ink0,ink.b),vec3(.93,.96,.86),ink.g);
+}
+vec3 cover(vec2 q, vec3 ink, float side){
+  if(uStyle==0) return paperSun(q,ink,side);
+  if(uStyle==1) return violetStatic(q,ink,side);
+  return lastTram(q,ink,side);
+}`;

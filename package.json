@@ -1,0 +1,11 @@
+{
+  "name": "album-hands",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets": "node scripts/prepare-assets.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": { "@mediapipe/tasks-vision": "1.5.0" }
+}
