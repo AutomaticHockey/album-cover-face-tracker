@@ -9,6 +9,7 @@ precision highp float;
 in vec2 vP; in vec2 vS; out vec4 o;
 uniform sampler2D uVideo, uMask, uTitle;
 uniform vec4 uRect; uniform vec3 uFit; uniform vec2 uRes, uTexel;
+uniform sampler2D uCover; uniform float uCoverAspect, uWash, uRound; uniform vec3 uPal[3];
 uniform float uTime, uBeat; uniform int uStyle;
 vec2 camUV(vec2 s){ if(uFit.z>.5) s.x=1.-s.x; return (s-.5)*uFit.xy+.5; }
 vec3 cam(vec2 s){ return texture(uVideo,camUV(s)).rgb; }
@@ -19,7 +20,15 @@ ${STYLE_GLSL}
 void main(){
   if(uStyle<0){
     vec3 c=cam(vS); float v=length((vS-.5)*vec2(1.1,1.));
-    o=vec4(c*mix(.86,.5,smoothstep(.3,.8,v)),1.); return;
+    c*=mix(.86,.5,smoothstep(.3,.8,v));
+    // While an untouched cover is held up, the room behind you takes on its colours.
+    if(uWash>0.) c=mix(c,mix(uPal[0],uPal[1],smoothstep(.0,.6,luma(c))),uWash*(1.-person(vS)));
+    o=vec4(c,1.); return;
+  }
+  if(uStyle==4){ // Spotify artwork: shown whole and unaltered, only the corners are rounded.
+    vec2 px=uRect.zw*uRes, d=abs((vP-.5)*px)-px*.5+uRound;
+    float a=1.-smoothstep(-.5,.5,length(max(d,0.))-uRound);
+    o=vec4(texture(uCover,vP).rgb,a); return;
   }
   vec2 size=uRect.zw*uRes; float side=min(size.x,size.y);
   vec2 q=(vP-.5)*size/side;                      // centred, square units
@@ -61,9 +70,12 @@ export class Renderer {
     const loc = gl.getAttribLocation(this.prog, 'aPos');
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
-    for (const n of ['uRect', 'uFit', 'uRes', 'uTexel', 'uTime', 'uBeat', 'uStyle', 'uVideo', 'uMask', 'uTitle'])
+    for (const n of ['uRect', 'uFit', 'uRes', 'uTexel', 'uTime', 'uBeat', 'uStyle', 'uVideo', 'uMask', 'uTitle',
+      'uCover', 'uCoverAspect', 'uWash', 'uRound', 'uPal'])
       this.u[n] = gl.getUniformLocation(this.prog, n);
-    gl.uniform1i(this.u.uVideo, 0); gl.uniform1i(this.u.uMask, 1); gl.uniform1i(this.u.uTitle, 2);
+    gl.uniform1i(this.u.uVideo, 0); gl.uniform1i(this.u.uMask, 1); gl.uniform1i(this.u.uTitle, 2); gl.uniform1i(this.u.uCover, 3);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    this.covers = new Map(); // look -> texture, rebuilt if the graphics context is lost
     this.video = this.texture(); this.mask = this.texture();
     this.uploadMask(new Float32Array([0]), 1, 1);
     this.titles = STYLES.map(s => {
@@ -96,13 +108,31 @@ export class Renderer {
     this.maskSize = [w, h];
   }
 
+  coverTexture(look) {
+    const gl = this.gl;
+    let t = this.covers.get(look);
+    if (!t) {
+      t = this.texture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, look.image);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      this.covers.set(look, t);
+    }
+    return t;
+  }
+
+  forget(look) {
+    const t = this.covers.get(look);
+    if (t) { this.gl.deleteTexture(t); this.covers.delete(look); }
+  }
+
   resize() {
     const s = Math.min(this.maxScale, devicePixelRatio || 1);
     const w = Math.round(innerWidth * s), h = Math.round(innerHeight * s);
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
   }
 
-  draw(video, fit, panels, frame, time) {
+  draw(video, fit, panels, frame, time, wash) {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     this.resize();
@@ -116,12 +146,25 @@ export class Renderer {
     gl.uniform2f(u.uRes, W, H); gl.uniform2f(u.uTexel, 1 / W, 1 / H);
     gl.uniform1f(u.uTime, time / 1000 % 1000); gl.uniform1f(u.uBeat, 0);
     gl.uniform4f(u.uRect, 0, 0, 1, 1); gl.uniform1i(u.uStyle, -1);
+    gl.uniform1f(u.uWash, wash ? 0.8 : 0);
+    if (wash) gl.uniform3fv(u.uPal, wash);
+    gl.uniform1f(u.uRound, 4 * W / innerWidth);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    gl.activeTexture(gl.TEXTURE2);
     for (const p of panels) {
-      gl.bindTexture(gl.TEXTURE_2D, this.titles[p.style]);
-      gl.uniform4f(u.uRect, p.x, p.y, p.w, p.h); gl.uniform1i(u.uStyle, p.style);
+      const { kind, image, palette } = p.look;
+      if (image) {
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, this.coverTexture(p.look));
+        gl.uniform1f(u.uCoverAspect, image.width / image.height);
+        gl.uniform3fv(u.uPal, palette);
+      } else {
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, this.titles[kind]);
+      }
+      gl.uniform4f(u.uRect, p.x, p.y, p.w, p.h); gl.uniform1i(u.uStyle, kind);
+      if (kind === 4) gl.enable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.disable(gl.BLEND);
     }
     if (frame) this.outline(frame, W, H);
   }

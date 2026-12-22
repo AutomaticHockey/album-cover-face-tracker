@@ -11,9 +11,23 @@ Point your phone's camera at yourself, stretch a frame between your hands, and e
 3. Pinch both hands for a moment to drop the cover in place. Up to three stay on screen.
 4. Bring your hands together to change style.
 
-Tap the screen for the buttons: Style, Clear, Flip camera, and Quality (use the smoother setting if it lags).
+Tap the screen for the buttons: Covers, Next, Clear, Flip camera, and Quality (use the smoother setting if it lags).
 
-The app has no internet permission, so video can't leave the phone.
+## Real covers
+
+**From your phone.** Covers > Add from phone. You appear in front of the picture, inked in its colours. Pictures stay on the phone.
+
+**From Spotify.** Shows covers from your most played artists of the last 7 days. Spotify only shares your last 50 plays, so gaps are filled from your top songs of the last 4 weeks. Spotify's design rules say its artwork can't be cropped, covered or altered, so you hold these up whole while the room takes on their colours.
+
+To connect Spotify (Premium needed):
+
+1. Create an app at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and tick **Web API**.
+2. Add this redirect URI exactly: `com.lucas.albumhands://callback`
+3. Copy the **Client ID** into Covers > Your week on Spotify, then tap Connect. Never use or share the client secret; the app doesn't need it.
+
+## Privacy
+
+Camera video is processed on the phone and never saved or uploaded. The page's security policy only allows connections to Spotify, which also blocks MediaPipe's usage logging.
 
 ## How it's built
 
@@ -24,6 +38,8 @@ A small Android wrapper around a web page in `app/src/main/assets/www`:
 | `tracker.js` | Finds hands and cuts you out from the background (MediaPipe) |
 | `gestures.js` | Turns hand positions into the frame, pinch and hands-together |
 | `styles.js` | The three cover looks, as shaders |
+| `covers.js` | Prepares pictures, picks their colours, stores the ones you add |
+| `spotify.js` | Logs in to Spotify and chooses your covers |
 | `renderer.js` | Draws the camera and covers (WebGL 2) |
 
 To add a cover, add an entry to `STYLES` and a matching function in `STYLE_GLSL`.

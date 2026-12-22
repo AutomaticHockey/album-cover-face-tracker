@@ -1,4 +1,4 @@
-// Three original cover looks. `side` lines appear in front of you, `title` behind you.
+// Three original cover looks, plus the shaders that show real covers. `side` lines appear in front of you, `title` behind you.
 export const STYLES = [
   { name: 'Paper Sun', title: ['PAPER', 'SUN'], side: 'side a, first light', font: '900 270px Georgia,"Noto Serif",serif' },
   { name: 'Violet Static', title: ['violet', 'static'], side: 'recorded after midnight', font: '900 260px system-ui,sans-serif' },
@@ -84,7 +84,21 @@ vec3 lastTram(vec2 q, vec3 ink, float side){
   float edge=smoothstep(.05,.5,m)*(1.-smoothstep(.5,.95,m)); c=mix(c,lime,edge);
   return mix(mix(c,ink0,ink.b),vec3(.93,.96,.86),ink.g);
 }
+// 3: a picture you added. You stand in front of it, inked in its own colours.
+vec3 inked(vec3 c){
+  float l=smoothstep(.06,.88,luma(c));
+  return l<.5?mix(uPal[0],uPal[1],smoothstep(0.,1.,l*2.)):mix(uPal[1],uPal[2],smoothstep(0.,1.,l*2.-1.));
+}
+vec3 myCover(vec2 q, float side){
+  vec2 size=uRect.zw*uRes; float a=size.x/size.y;
+  vec2 k=a>uCoverAspect?vec2(1.,uCoverAspect/a):vec2(a/uCoverAspect,1.);
+  vec3 bg=texture(uCover,(vP-.5)*k+.5).rgb;
+  float m=person(vS), sh=person(vS+vec2(-7.,-7.)*uTexel);
+  bg*=1.-.35*sh*(1.-m);
+  return mix(bg,inked(cam(vS)),m);
+}
 vec3 cover(vec2 q, vec3 ink, float side){
+  if(uStyle==3) return myCover(q,side);
   if(uStyle==0) return paperSun(q,ink,side);
   if(uStyle==1) return violetStatic(q,ink,side);
   return lastTram(q,ink,side);
