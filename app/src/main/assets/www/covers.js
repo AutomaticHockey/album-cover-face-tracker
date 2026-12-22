@@ -38,7 +38,7 @@ export async function lookFromBlob(blob, info) {
   const s = surface(look.image.getContext('2d').getImageData(0, 0, w, h).data, w, h);
   look.grain = document.createElement('canvas'); look.grain.width = look.grain.height = 256;
   look.grain.getContext('2d').putImageData(new ImageData(s.tile, 256, 256), 0, 0);
-  look.texture = .7 * Math.min(1, s.strength / .01); // the tile is stored at double strength
+  look.texture = .7 * Math.min(1, s.strength / .01, .05 / Math.max(s.strength, .001)); // the tile is stored at double strength
   study(look);
   return look;
 }
