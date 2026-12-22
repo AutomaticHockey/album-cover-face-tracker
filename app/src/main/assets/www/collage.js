@@ -1,5 +1,6 @@
 // Finds paper stuck onto a photo. Two pictures printed or scanned separately never share the
 // same grain, so a pasted layer gives itself away even where its colours blend in.
+import { bestCut } from './cut.js';
 const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 const luma = (r, g, b) => r * .299 + g * .587 + b * .114;
 export const SIZE = 512;
@@ -21,20 +22,44 @@ export function average(rgba, w, h, W, H) {
 }
 const median = list => { const s = Float32Array.from(list).sort(); return s.length ? s[s.length >> 1] : 0; };
 
-/** How grainy each spot is, on a W x H grid. Outlines are capped so they don't count as grain. */
+/** How grainy each spot is, on a W x H grid. Outlines run one way and grain runs every way, so only grain counts. */
 export function grain(rgba, w, h, W, H) {
-  const g = new Float32Array(w * h); for (let i = 0; i < g.length; i++) g[i] = luma(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
-  const soft = box(box(g, w, h, 1), w, h, 1), d = new Float32Array(g.length);
-  for (let i = 0; i < g.length; i++) d[i] = Math.abs(g[i] - soft[i]);
-  // Compare each spot with the typical one around it: grain fills an area, an outline is a thin line.
-  const wide = box(d, w, h, 7); for (let i = 0; i < d.length; i++) d[i] = Math.min(d[i], wide[i] * 1.6 + .3);
-  const out = new Float32Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const x0 = x * w / W | 0, x1 = Math.max(x0 + 1, (x + 1) * w / W | 0), y0 = y * h / H | 0, y1 = Math.max(y0 + 1, (y + 1) * h / H | 0); let s = 0;
-    for (let Y = y0; Y < y1; Y++) for (let X = x0; X < x1; X++) s += d[Y * w + X];
-    out[y * W + x] = s / ((x1 - x0) * (y1 - y0));
+  const n = w * h, g = new Float32Array(n); for (let i = 0; i < n; i++) g[i] = luma(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
+  const soft = box(box(g, w, h, 1), w, h, 1); for (let i = 0; i < n; i++) g[i] = clamp(g[i] - soft[i], -25, 25);
+  let xx = new Float32Array(n), yy = new Float32Array(n), xy = new Float32Array(n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, a = g[y * w + Math.min(w - 1, x + 1)] - g[y * w + Math.max(0, x - 1)], b = g[Math.min(h - 1, y + 1) * w + x] - g[Math.max(0, y - 1) * w + x];
+    xx[i] = a * a; yy[i] = b * b; xy[i] = a * b;
   }
-  return box(box(out, W, H, 3), W, H, 2);
+  [xx, yy, xy] = [xx, yy, xy].map(q => box(box(q, w, h, 3), w, h, 3));
+  const out = new Float32Array(W * H), c = new Uint8Array(W * H);
+  for (let i = 0; i < n; i++) { const t = (i / w | 0) * H / h | 0, o = t * W + ((i % w) * W / w | 0); out[o] += Math.sqrt(Math.max(0, (xx[i] + yy[i] - Math.sqrt((xx[i] - yy[i]) ** 2 + 4 * xy[i] ** 2)) / 2)); c[o]++; }
+  for (let i = 0; i < out.length; i++) out[i] /= c[i] || 1;
+  return out;
+}
+
+const colours = (rgba, w, h, W, H) => { const a = W === w && H === h ? rgba : average(rgba, w, h, W, H), px = new Float32Array(W * H * 3); for (let i = 0; i < W * H; i++) for (let k = 0; k < 3; k++) px[i * 3 + k] = a[i * 4 + k] / 255; return px; };
+
+/** Redraws a rough cut on a finer grid: only a narrow band along it is open to change. */
+function sharpen(m, W, H, px, w, h, allow = null) {
+  const at = (x, y) => Math.min(H - 1, (y + .5) * H / h | 0) * W + Math.min(W - 1, (x + .5) * W / w | 0), R = Math.max(2, Math.round(w / W * 2));
+  const big = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) big[y * w + x] = m[at(x, y)];
+  const near = box(big, w, h, R), on = new Uint8Array(w * h), lean = new Float32Array(w * h);
+  for (let i = 0; i < near.length; i++) { const v = near[i]; on[i] = v > .001 && (!allow || allow[i]) ? 1 : 0; lean[i] = v > .999 ? 9 : v < .02 ? -9 : (v - .5) * .5; }
+  // Outside the band too, or there is nothing to compare with.
+  const wide = box(near, w, h, 2); for (let i = 0; i < on.length; i++) if (!on[i] && wide[i] > 0 && (!allow || allow[i])) { on[i] = 1; lean[i] = -9; }
+  const o = Float32Array.from(bestCut(lean, on, px, w, h, 1.6, .16)), even = box(o, w, h, 1);
+  return Uint8Array.from(even, v => v > .5 ? 1 : 0);
+}
+
+/** The separate pieces of a shape, each as a list of its pixels. */
+function pieces(m, w) {
+  const seen = new Uint8Array(m.length), out = [];
+  for (let s = 0; s < m.length; s++) if (m[s] && !seen[s]) {
+    const p = [s]; seen[s] = 1; out.push(p);
+    for (let q = 0; q < p.length; q++) { const i = p[q], x = i % w; for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < m.length && m[j] && !seen[j]) { seen[j] = 1; p.push(j); } }
+  }
+  return out;
 }
 
 /** Drops scraps and fills pinholes. */
@@ -51,143 +76,112 @@ function tidy(m, w, h, least) {
 }
 
 /**
- * @param at      (x, y) on the W x H grid -> position in face widths from between the eyes
- * @param near    1 where the person is, or could be wearing something
+ * @param at      position on the cover, 0..1 -> position in face widths from between the eyes
+ * @param near    1 where the person is, or could be wearing something (512 grid)
  * @param person  1 where the person is
  * @param worn    1 where something already stood out from both the person and the background
- * @returns {{mask: Float32Array, lens: Float32Array, W, H, solid: Float32Array} | null}
+ * @returns the paper layer as `mask`, its cut `edge`, and the `solid` parts that hide you, on a W x H grid
  */
 export function findCollage(rgba, w, h, near, person, at, worn = null) {
   if (Math.min(w, h) < 640) return null; // grain doesn't survive in small pictures
-  const k = SIZE / Math.max(w, h), W = Math.round(w * k), H = Math.round(h * k), n = W * H, g = grain(rgba, w, h, W, H);
-  const px = new Float32Array(n * 3);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const x0 = x * w / W | 0, x1 = Math.max(x0 + 1, (x + 1) * w / W | 0), y0 = y * h / H | 0, y1 = Math.max(y0 + 1, (y + 1) * h / H | 0); let q = 0; const c = [0, 0, 0];
-    for (let Y = y0; Y < y1; Y++) for (let X = x0; X < x1; X++) { const i = (Y * w + X) * 4; q++; c[0] += rgba[i]; c[1] += rgba[i + 1]; c[2] += rgba[i + 2]; }
-    for (let j = 0; j < 3; j++) px[(y * W + x) * 3 + j] = c[j] / q / 255;
-  }
-  const where = new Float32Array(n * 2), core = [], off = [];
-  for (let i = 0; i < n; i++) {
-    const [a, b] = at((i % W + .5) / W, ((i / W | 0) + .5) / H); where[i * 2] = a; where[i * 2 + 1] = b;
-    if (Math.abs(a) < .14 && b > .06 && b < .34) core.push(g[i]); else if (!near[i]) off.push(g[i]);
-  }
-  // The middle of the face and the background belong to the photo; anything clearly grainier was added.
-  const photo = Math.max(median(core), off.length > n * .02 ? median(off) : 0), limit = photo * 1.4 + .15;
-  // Ink shows more grain in the dark than in the light, so each brightness gets its own dividing line,
+  const k = SIZE / Math.max(w, h), W = Math.round(w * k), H = Math.round(h * k), n = W * H, g = grain(rgba, w, h, W, H).map(v => Math.log(v + .3)), px = colours(rgba, w, h, W, H);
+  const light = box(box(Float32Array.from({ length: n }, (_, i) => luma(px[i * 3], px[i * 3 + 1], px[i * 3 + 2])), W, H, 1), W, H, 1);
+  const where = new Float32Array(n * 2), inFace = new Uint8Array(n); let face = 0;
+  for (let i = 0; i < n; i++) { const [a, b] = at((i % W + .5) / W, ((i / W | 0) + .5) / H); where[i * 2] = a; where[i * 2 + 1] = b; if ((a / .4) ** 2 + ((b - .16) / .5) ** 2 < 1) { inFace[i] = 1; face++; } }
+  const on = Uint8Array.from(box(Float32Array.from(near), W, H, 5), v => v > 0 ? 1 : 0);
+
+  // Dark ink shows more grain than light ink, so each brightness gets its own dividing line,
   // placed where its spots fall into two groups.
-  const light = i => luma(px[i * 3], px[i * 3 + 1], px[i * 3 + 2]), T = 9, lines = new Float32Array(T).fill(limit);
+  const T = 9, lines = new Float32Array(T), split = new Uint8Array(T);
   for (let t = 0; t < T; t++) {
-    const v = []; for (let i = 0; i < n; i++) if (near[i] && Math.abs(light(i) * (T - 1) - t) < .8) v.push(Math.log(g[i] + .2));
+    const v = []; for (let i = 0; i < n; i++) if (on[i] && Math.abs(light[i] * (T - 1) - t) < .8) v.push(g[i]);
     if (v.length < n * .01) continue;
-    const bins = new Float32Array(48), lo = Math.log(photo * .3 + .2), hi = Math.log(photo * 8 + .2); for (const q of v) bins[clamp((q - lo) / (hi - lo) * 48 | 0, 0, 47)]++;
-    let sum = 0, below = 0, part = 0, best = 0, cut = 0, up = 0, down = 0; bins.forEach((q, b) => { sum += q * b; });
+    const lo = -.6, hi = 4, N = 64, bins = new Float32Array(N); for (const q of v) bins[clamp((q - lo) / (hi - lo) * N | 0, 0, N - 1)]++;
+    let sum = 0, below = 0, part = 0, best = 0; bins.forEach((q, b) => { sum += q * b; });
+    let cut = 0, up = 0, down = 0;
     bins.forEach((q, b) => { below += q; part += q * b; const above = v.length - below; if (!below || !above) return; const x = part / below, y = (sum - part) / above, e = below * above * (x - y) ** 2; if (e > best) { best = e; cut = b + 1; down = x; up = y; } });
-    if ((up - down) / 48 * (hi - lo) > Math.log(1.55)) lines[t] = clamp(Math.max(Math.exp(lo + cut / 48 * (hi - lo)) - .2, (Math.exp(lo + (up + .5) / 48 * (hi - lo)) - .2) * .6), limit * .85, limit * (t < 2.6 ? 2.4 : 1.12));
+    const s = (hi - lo) / N; if ((up - down) * s < .55) continue;
+    split[t] = 1; lines[t] = Math.max(lo + cut * s, lo + (up + .5) * s - .4);
+    // Where the paper's grain forms a clear peak of its own, stay close to it: fine detail such as an eye comes near.
+    let peak = cut; for (let b = cut; b < N; b++) if (bins[b] > bins[peak]) peak = b;
+    if ((up - down) * s > .75) lines[t] = Math.max(lines[t], lo + (peak + .5) * s - .3);
   }
-  const line = i => { const t = clamp(light(i) * (T - 1), 0, T - 1.001), a = t | 0; return lines[a] * (1 - t + a) + lines[a + 1] * (t - a); };
+  if (!split.includes(1)) return { found: false, info: { lines: [] } };
+  for (let t = 0; t < T; t++) if (!split[t]) { let best = -1; for (let q = 0; q < T; q++) if (split[q] && (best < 0 || Math.abs(q - t) < Math.abs(best - t))) best = q; lines[t] = lines[best]; }
+  const line = i => { const t = clamp(light[i] * (T - 1), 0, T - 1.001), a = t | 0; return lines[a] * (1 - t + a) + lines[a + 1] * (t - a); };
 
-  // Learn the colours of each layer from the spots grain is sure about, then weigh both clues together.
-  const B = 14, bin = i => Math.min(B - 1, px[i * 3] * B | 0) * B * B + Math.min(B - 1, px[i * 3 + 1] * B | 0) * B + Math.min(B - 1, px[i * 3 + 2] * B | 0);
-  const paper = new Float32Array(B ** 3), rest = new Float32Array(B ** 3); let a = 0, b = 0;
-  for (let i = 0; i < n; i++) if (near[i]) { const q = g[i] / line(i); if (q > 1.2) { paper[bin(i)]++; a++; } else if (q < .85) { rest[bin(i)]++; b++; } }
-  if (a < n * .01 || b < n * .01) return { found: false, info: { photo, limit } };
-  const blend = t => { // neighbouring colours count a little too
-    const o = new Float32Array(t.length);
-    for (let x = 0; x < B; x++) for (let y = 0; y < B; y++) for (let z = 0; z < B; z++) {
-      let v = 0; for (const [X, Y, Z, e] of [[0, 0, 0, 1], [1, 0, 0, .4], [-1, 0, 0, .4], [0, 1, 0, .4], [0, -1, 0, .4], [0, 0, 1, .4], [0, 0, -1, .4]]) { const p = x + X, q = y + Y, c = z + Z; if (p >= 0 && q >= 0 && c >= 0 && p < B && q < B && c < B) v += t[(p * B + q) * B + c] * e; }
-      o[(x * B + y) * B + z] = v;
+  // Grain says which side each spot is on; the cut itself follows the real edges.
+  const over = Float32Array.from({ length: n }, (_, i) => g[i] - line(i));
+  let m = tidy(bestCut(over.map(v => clamp(v * 4, -2, 3)), on, px, W, H, 2.6, .24), W, H, n * .004);
+  // Compression wipes grain off smooth patches. A hole with no visible edge around it was never a hole.
+  // The same goes for pockets with a narrow mouth.
+  const swell = (q, r) => Uint8Array.from(box(Float32Array.from(q), W, H, r), v => v > 1e-5 ? 1 : 0), shut = swell(swell(m, 14).map(v => 1 - v), 14);
+  for (const p of [...pieces(m.map(v => 1 - v), W), ...pieces(m.map((v, i) => v || shut[i] ? 0 : 1), W)]) if (p.length < n * .05) {
+    let step = 0, c = 0;
+    for (const i of p) for (const [d, back] of [[1, -1], [-1, 1], [W, -W], [-W, W]]) if (m[i + d]) {
+      const a = (i + back * 3) * 3, b = (i + d * 4) * 3; if (a < 0 || b < 0 || a >= n * 3 || b >= n * 3) continue;
+      step += Math.hypot(px[a] - px[b], px[a + 1] - px[b + 1], px[a + 2] - px[b + 2]); c++;
     }
-    return o;
-  };
-  const P = blend(paper), Q = blend(rest);
-  let score = Float32Array.from({ length: n }, (_, i) => near[i] ? clamp(Math.log(g[i] / line(i)) * 3.2, -2.6, 2.2) + clamp(Math.log((P[bin(i)] / a + 3e-4) / (Q[bin(i)] / b + 3e-4)), -2.6, 2.6) * .8 : -4);
-  score = box(score, W, H, 2);
-  let m = tidy(Uint8Array.from(score, v => v > 0 ? 1 : 0), W, H, n * .006);
-  // Break hairline bridges, so stray outlines fall away from the real pieces.
-  const firm = box(Float32Array.from(m), W, H, 3), back = box(Float32Array.from(firm, v => v > .8 ? 1 : 0), W, H, 4);
-  m = tidy(m.map((v, i) => v && back[i] > .02 ? 1 : 0), W, H, n * .003);
-
-  // Grain only says roughly where; colour finds the exact cut.
-  let soft = Float32Array.from(m);
-  for (let pass = 0; pass < 3; pass++) {
-    const next = new Float32Array(n), R = pass ? 4 : 7, step = pass ? 1 : 2;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x; let edge = false;
-      for (const j of [i - 6, i + 6, i - 6 * W, i + 6 * W]) if (j >= 0 && j < n && (soft[j] > .5) !== (soft[i] > .5)) { edge = true; break; }
-      if (!edge) { next[i] = soft[i] > .5 ? 1 : 0; continue; }
-      let s = 0, t = 0;
-      for (let dy = -R; dy <= R; dy += step) for (let dx = -R; dx <= R; dx += step) {
-        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
-        const j = Y * W + X, d = (px[i * 3] - px[j * 3]) ** 2 + (px[i * 3 + 1] - px[j * 3 + 1]) ** 2 + (px[i * 3 + 2] - px[j * 3 + 2]) ** 2;
-        const e = Math.exp(-(dx * dx + dy * dy) / (R * R) - d * 90); s += soft[j] * e; t += e;
-      }
-      next[i] = s / t;
-    }
-    soft = next;
+    if (c && step / c < .1) for (const i of p) m[i] = 1;
   }
-  m = tidy(Uint8Array.from(soft, v => v > .5 ? 1 : 0), W, H, n * .004);
-  // Paper is cut in broad shapes, so thin hooks and whiskers are left behind.
-  const wide = box(Float32Array.from(m), W, H, 5), again = box(Float32Array.from(wide, v => v > .86 ? 1 : 0), W, H, 6);
-  m = tidy(m.map((v, i) => v && again[i] > .03 ? 1 : 0), W, H, n * .004);
-  for (let k = 0; k < 2; k++) { const s = box(Float32Array.from(m), W, H, 3); m = Uint8Array.from(s, v => v > .5 ? 1 : 0); }
-  if (worn) { // Pieces that stick out past the person come in rough; trim them to the exact cut by colour.
-    const inner = box(Float32Array.from(worn), W, H, 4), R = 11, fit = new Uint8Array(n);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x; if (inner[i] > .995) { fit[i] = 1; continue; } if (inner[i] < .02) continue;
-      let a = 0, b = 0, best = 9, off = 9;
-      for (let dy = -R; dy <= R; dy += 2) for (let dx = -R; dx <= R; dx += 2) {
-        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
-        const j = Y * W + X, d = Math.hypot(px[i * 3] - px[j * 3], px[i * 3 + 1] - px[j * 3 + 1], px[i * 3 + 2] - px[j * 3 + 2]) + Math.hypot(dx, dy) * .002;
-        if (inner[j] > .995) { a++; best = Math.min(best, d); } else if (!worn[j]) { b++; off = Math.min(off, d); }
-      }
-      fit[i] = a && b ? +(best < off) : worn[i];
-    }
-    const even = box(Float32Array.from(fit), W, H, 1); worn = Uint8Array.from(even, v => v > .5 ? 1 : 0);
-    m = m.map((v, i) => v || worn[i]);
-  }
+  // Paper that never touches the face is just a grainy patch elsewhere.
+  for (const p of pieces(m, W)) if (p.reduce((c, i) => c + inFace[i], 0) < n * .003) for (const i of p) m[i] = 0;
 
   // Is it really a pasted layer? It must cover part of the face, not all of it, and end in clean cuts.
-  let face = 0, covered = 0, cuts = 0, clean = 0;
+  let covered = 0, cuts = 0, clean = 0;
   for (let i = 0; i < n; i++) {
-    const a = where[i * 2], b = where[i * 2 + 1], inFace = (a / .4) ** 2 + ((b - .16) / .5) ** 2 < 1;
-    if (inFace) { face++; covered += m[i]; }
+    const a = where[i * 2], b = where[i * 2 + 1]; if (inFace[i]) covered += m[i];
     const x = i % W; if (x < 5 || x > W - 6 || !m[i] || m[i + 1] || (a / .7) ** 2 + ((b - .1) / .8) ** 2 > 1) continue;
     const p = (i - 4) * 3, q = (i + 5) * 3; cuts++; if (Math.hypot(px[p] - px[q], px[p + 1] - px[q + 1], px[p + 2] - px[q + 2]) > .13) clean++;
   }
-  const part = covered / Math.max(1, face), info = { part, clean: clean / Math.max(1, cuts), photo, limit, lines: [...lines].map(v => +v.toFixed(1)) };
+  const part = covered / Math.max(1, face), info = { part, clean: clean / Math.max(1, cuts), lines: [...lines].map(v => +v.toFixed(2)) };
   if (part < .12 || part > .88 || cuts < H * .1 || clean / cuts < .5) return { found: false, info };
 
+  // Now the same cut on the fine grid.
+  const fw = Math.min(1024, w), fh = Math.round(fw * h / w), fine = colours(rgba, w, h, fw, fh);
+
   // Within the paper: what hides you (horns, glasses) and what is just another face, where yours shows through.
-  const solid = new Uint8Array(n), dark = [];
-  for (let i = 0; i < n; i++) if (m[i]) { const a = where[i * 2], b = where[i * 2 + 1]; if ((a / .5) ** 2 + ((b - .15) / .6) ** 2 < 1) dark.push(luma(px[i * 3], px[i * 3 + 1], px[i * 3 + 2])); }
-  dark.sort((a, b) => a - b); const mid = median(dark.slice(dark.length * .4 | 0)), l = box(Float32Array.from({ length: n }, (_, i) => luma(px[i * 3], px[i * 3 + 1], px[i * 3 + 2])), W, H, 2);
-  let left = 0, right = 0;
-  for (let i = 0; i < n; i++) if (m[i]) {
-    const a = where[i * 2], b = where[i * 2 + 1];
-    if ((worn ? worn[i] : !person[i]) && b < .35) solid[i] = 1;
-    else if (l[i] < mid * .74 && g[i] > line(i) * .8 && Math.abs(a) < .47 && b > -.2 && b < .3) { solid[i] = 2; a < 0 ? left++ : right++; }
-  }
-  const lensLeast = n * .004, glasses = left > lensLeast && right > lensLeast;
-  // Dark hair often runs straight into the glasses, so they end in the curve of a wraparound pair.
-  let lens = new Uint8Array(n);
+  const grown = (q, r, t) => Uint8Array.from(box(Float32Array.from(q), W, H, r), v => v > t ? 1 : 0), sticks = worn ?? Uint8Array.from(person, (v, i) => m[i] && !v ? 1 : 0);
+  const sure = grown(sticks, 3, .98), body = grown(sticks, 4, .02);
+  let horns = bestCut(Float32Array.from({ length: n }, (_, i) => where[i * 2 + 1] > .35 ? -3 : sure[i] ? 3 : body[i] ? 0 : -3), m, px, W, H, 1.6, .05);
+  horns = tidy(horns, W, H, n * .0012);
+  // An accessory sticks out past the head. An oddly coloured eye or lip does not.
+  for (const p of pieces(horns, W)) if (p.reduce((c, i) => c + (person[i] || inFace[i] ? 0 : 1), 0) < p.length * .4) for (const i of p) horns[i] = 0;
+  const tones = []; for (let i = 0; i < n; i++) if (m[i] && (where[i * 2] / .5) ** 2 + ((where[i * 2 + 1] - .15) / .6) ** 2 < 1) tones.push(light[i]);
+  tones.sort((a, b) => a - b); const dim = median(tones.slice(tones.length * .4 | 0)) * .74;
+  const rows = [[], []]; for (let i = 0; i < n; i++) { const a = where[i * 2], b = where[i * 2 + 1]; if (m[i] && !horns[i] && light[i] < dim && Math.abs(a) < .34 && b > -.2 && b < .3) rows[a < 0 ? 0 : 1].push(b); }
+  const glasses = rows.every(r => r.length > n * .004); let lens = new Uint8Array(n);
   if (glasses) {
-    const rows = []; for (let i = 0; i < n; i++) if (solid[i] === 2 && Math.abs(where[i * 2]) < .34) rows.push(where[i * 2 + 1]);
-    const at = median(rows) + .02;
-    lens = Uint8Array.from(solid, (v, i) => v === 2 && Math.abs(where[i * 2] / .46) ** 2.2 + Math.abs((where[i * 2 + 1] - at) / .25) ** 2.2 < 1 ? 1 : 0);
-    tidy(lens, W, H, n * .003);
-    for (const r of [4, 2]) { const s = box(Float32Array.from(lens), W, H, r); lens = Uint8Array.from(s, (v, i) => v > .5 && m[i] ? 1 : 0); }
+    // Dark hair often runs straight into the glasses, so measure how tall they are nearer the nose
+    // and close them off in the curve of a wraparound pair. Glints on the glass count as glass.
+    const side = [], tall = q => side[Math.min(side.length - 1, side.length * q | 0)];
+    for (let i = 0; i < n; i++) { const a = Math.abs(where[i * 2]), b = where[i * 2 + 1]; if (m[i] && light[i] < dim && a > .2 && a < .33 && b > -.24 && b < .32) side.push(b); }
+    side.sort((a, b) => a - b); const mid = (tall(.02) + tall(.98)) / 2, half = Math.max(.08, (tall(.98) - tall(.02)) / 2) * 1.06;
+    const lean = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const v = Math.abs(where[i * 2] / .455) ** 3.2 + Math.abs((where[i * 2 + 1] - mid) / half) ** 3.2, d = (dim - light[i]) * 14;
+      lean[i] = v > 1 || horns[i] ? -4 : d > 0 ? Math.min(1.2, d) : v < .55 ? Math.max(-.12, d) : Math.max(-1.4, d);
+    }
+    lens = bestCut(lean, m, px, W, H, 1.8, .2);
+    for (const r of [5, 3]) { const s = box(Float32Array.from(lens), W, H, r), t = box(Float32Array.from(m), W, H, r); lens = Uint8Array.from(s, (v, i) => m[i] && v > .5 * t[i] ? 1 : 0); }
     tidy(lens, W, H, n * .003);
   }
-  const stick = tidy(Uint8Array.from(solid, v => v === 1 ? 1 : 0), W, H, n * .0012);
+  const both = Uint8Array.from(lens, (v, i) => v || horns[i] ? 1 : 0), hug = grown(both, 2, 0);
+  // Slivers left between the pieces, such as half an eye beside the glasses, belong to the photo.
+  const open = Uint8Array.from(m, (v, i) => v && !hug[i] ? 1 : 0), kept = grown(tidy(open.slice(), W, H, n * .006), 3, 0);
+  m = m.map((v, i) => v && (both[i] || kept[i]) ? 1 : 0);
+  const mask = sharpen(m, W, H, fine, fw, fh), solid = sharpen(both, W, H, fine, fw, fh, mask);
+
   // The white core of the card shows wherever it was cut. Keep it where the cover really has it.
-  const rim = new Float32Array(n);
-  for (let y = 4; y < H - 4; y++) for (let x = 4; x < W - 4; x++) {
-    const i = y * W + x; if (!m[i] || (m[i - 1] && m[i + 1] && m[i - W] && m[i + W])) continue;
-    let top = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) top = Math.max(top, light(i + dy * W + dx));
-    const sides = Math.max(Math.min(light(i - 4), light(i + 4)), Math.min(light(i - 4 * W), light(i + 4 * W)));
-    if (top > sides + .09) rim[i] = 1;
+  const N = fw * fh, lum = Float32Array.from({ length: N }, (_, i) => luma(fine[i * 3], fine[i * 3 + 1], fine[i * 3 + 2])), rim = new Float32Array(N), D = Math.round(fw / 128);
+  const border = (i, x, y) => mask[i] && x && y && x < fw - 1 && y < fh - 1 && !(mask[i - 1] && mask[i + 1] && mask[i - fw] && mask[i + fw]);
+  for (let y = D; y < fh - D; y++) for (let x = D; x < fw - D; x++) {
+    const i = y * fw + x; if (!border(i, x, y)) continue;
+    let top = 0; for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) top = Math.max(top, lum[i + dy * fw + dx]);
+    const sides = Math.max(Math.min(lum[i - D], lum[i + D]), Math.min(lum[i - D * fw], lum[i + D * fw])); if (top > sides + .1) rim[i] = 1;
   }
-  const along = box(rim, W, H, 5), edge = new Float32Array(n);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (m[i] && !(m[i - 1] && m[i + 1] && m[i - W] && m[i + W])) edge[i] = clamp(along[i] * 16); }
-  return { found: true, W, H, mask: m, edge, solid: Uint8Array.from(lens, (v, i) => v || stick[i] ? 1 : 0), glasses, info };
+  const along = box(rim, fw, fh, 9), edge = new Float32Array(N);
+  for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) { const i = y * fw + x; if (border(i, x, y)) edge[i] = clamp(along[i] * 24); }
+  const drawn = box(edge, fw, fh, 1).map(v => Math.min(1, v * 2.6));
+  return { found: true, W: fw, H: fh, mask, edge: drawn, solid, glasses, info };
 }

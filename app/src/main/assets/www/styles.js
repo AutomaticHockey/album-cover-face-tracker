@@ -107,6 +107,9 @@ vec3 inTheirPlace(float side){
   // Beside or below the face only a close match counts, or warm clothes turn into skin.
   float strict=uFaceOn*smoothstep(.62,.95,length(p-vec2(0.,.15)));
   float alike=(1.-smoothstep(mix(.28,.16,strict),mix(.50,.30,strict),distance(tint(calm),tint(uYou))))*smoothstep(mix(.28,.42,strict),mix(.46,.62,strict),l/L);
+  // A hand fills an area. A thin fold or seam that happens to look like skin does not.
+  vec2 span=t*14.; vec3 area=(cam(C+vec2(span.x,0.))+cam(C-vec2(span.x,0.))+cam(C+vec2(0.,span.y))+cam(C-vec2(0.,span.y)))*.2+calm*.2;
+  alike*=mix(1.,1.-smoothstep(.16,.28,distance(tint(area),tint(uYou))),strict);
   // Fair and brown hair is close to skin in colour, so around the head go by position instead.
   float crown=uFaceOn*(1.-smoothstep(1.0,1.2,length(vec2(p.x/.98,(p.y+.12)/.95))))*(1.-smoothstep(.30,.48,p.y));
   float skin=max(inFace*smoothstep(.20,.36,l/L),alike*(1.-crown)), below=mix(1.,smoothstep(.52,.74,p.y),uFaceOn);

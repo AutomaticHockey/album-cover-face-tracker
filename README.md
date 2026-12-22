@@ -69,6 +69,7 @@ A small Android wrapper around a web page in `app/src/main/assets/www`:
 | `covers.js` | Prepares and stores the pictures you add |
 | `understand.js` | Works out who is on a cover, what they wear, and the colours of each part |
 | `collage.js` | Finds paper pasted onto a cover photo by its grain, and shrinks pictures without losing it |
+| `cut.js` | Snaps a rough outline to the real edges in a picture |
 | `erase.js` | Rebuilds the background behind them |
 | `scene.js`, `think.js`, `brain.js` | Prepare that for drawing, on a background thread |
 | `cutout.js`, `cutter.js` | Trim an object off a cover, and the screen for circling it |

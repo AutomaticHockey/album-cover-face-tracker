@@ -1,3 +1,4 @@
+import { bestCut } from '../app/src/main/assets/www/cut.js';
 import { average, findCollage } from '../app/src/main/assets/www/collage.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -87,11 +88,18 @@ test('paper pasted onto a face is told apart by its grain', () => {
   const S = 768, px = new Uint8ClampedArray(S * S * 4), near = new Uint8Array(512 * 512).fill(1), at = (u, v) => [(u - .5) / .7, (v - .4) / .7];
   const paint = pasted => { for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const out = pasted && Math.hypot(x - S / 2, y - S * .5) > S * .17, e = (rnd() - .5) * (out ? 50 : 6), c = out ? [120, 70, 50] : [200, 50, 40]; px.set([c[0] + e, c[1] + e, c[2] + e, 255], (y * S + x) * 4); } };
   paint(true); const r = findCollage(px, S, S, near, near, at); assert.ok(r.found, JSON.stringify(r.info));
-  assert.equal(r.mask[256 * 512 + 256], 0); assert.equal(r.mask[256 * 512 + 60], 1); assert.equal(r.glasses, false);
+  const spot = (u, v) => r.mask[(v * r.H | 0) * r.W + (u * r.W | 0)]; assert.equal(spot(.5, .5), 0); assert.equal(spot(.15, .5), 1); assert.equal(spot(.5, .3), 1); assert.equal(r.glasses, false);
   paint(false); assert.ok(!findCollage(px, S, S, near, near, at).found);
   assert.equal(findCollage(px, 400, 400, near, near, at), null);
 });
 test('shrinking a picture averages it', () => {
   const px = new Uint8ClampedArray(9 * 9 * 4).map((_, i) => i % 4 === 3 ? 255 : (i >> 2) % 2 * 200), o = average(px, 9, 9, 3, 3);
   for (let i = 0; i < 9; i++) { assert.ok(Math.abs(o[i * 4] - 100) < 15); assert.equal(o[i * 4 + 3], 255); }
+});
+
+test('the cut runs along the real edge even when the hints are rough', () => {
+  const N = 60, px = new Float32Array(N * N * 3), lean = new Float32Array(N * N), on = new Uint8Array(N * N).fill(1);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, inside = Math.hypot(x - 30, y - 30) < 18; px.fill(inside ? .8 : .2, i * 3, i * 3 + 3); lean[i] = Math.hypot(x - 32, y - 29) < 12 ? 1 : Math.hypot(x - 30, y - 30) > 25 ? -1 : (rnd() - .5) * .6; }
+  const m = bestCut(lean, on, px, N, N); let wrong = 0;
+  for (let i = 0; i < N * N; i++) wrong += m[i] !== +(Math.hypot(i % N - 30, (i / N | 0) - 30) < 18); assert.ok(wrong < 12, wrong + ' wrong');
 });
