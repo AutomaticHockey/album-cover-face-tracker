@@ -1,3 +1,4 @@
+import { average, findCollage } from '../app/src/main/assets/www/collage.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { busyness, erase, smoothFill } from '../app/src/main/assets/www/erase.js';
@@ -80,4 +81,17 @@ test('finds your skin tone and light range', () => {
 test('accessories land in the same place on another face', () => {
   const on = { x: .5, y: .4, w: .4, tilt: 0 }, [q] = transplant(on, 1, { x: 300, y: 200, width: 100, tilt: 0 });
   assert.ok(Math.abs(q.x - 300) < 1e-6 && q.y > 200 && q.w > 250);
+});
+
+test('paper pasted onto a face is told apart by its grain', () => {
+  const S = 768, px = new Uint8ClampedArray(S * S * 4), near = new Uint8Array(512 * 512).fill(1), at = (u, v) => [(u - .5) / .7, (v - .4) / .7];
+  const paint = pasted => { for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const out = pasted && Math.hypot(x - S / 2, y - S * .5) > S * .17, e = (rnd() - .5) * (out ? 50 : 6), c = out ? [120, 70, 50] : [200, 50, 40]; px.set([c[0] + e, c[1] + e, c[2] + e, 255], (y * S + x) * 4); } };
+  paint(true); const r = findCollage(px, S, S, near, near, at); assert.ok(r.found, JSON.stringify(r.info));
+  assert.equal(r.mask[256 * 512 + 256], 0); assert.equal(r.mask[256 * 512 + 60], 1); assert.equal(r.glasses, false);
+  paint(false); assert.ok(!findCollage(px, S, S, near, near, at).found);
+  assert.equal(findCollage(px, 400, 400, near, near, at), null);
+});
+test('shrinking a picture averages it', () => {
+  const px = new Uint8ClampedArray(9 * 9 * 4).map((_, i) => i % 4 === 3 ? 255 : (i >> 2) % 2 * 200), o = average(px, 9, 9, 3, 3);
+  for (let i = 0; i < 9; i++) { assert.ok(Math.abs(o[i * 4] - 100) < 15); assert.equal(o[i * 4 + 3], 255); }
 });

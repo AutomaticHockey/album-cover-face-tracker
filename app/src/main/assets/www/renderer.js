@@ -1,3 +1,4 @@
+import { GROW } from './stickers.js';
 import { STYLES, STYLE_GLSL, drawTitle } from './styles.js';
 
 const VERT = `#version 300 es
@@ -11,7 +12,7 @@ uniform sampler2D uVideo, uMask, uTitle;
 uniform vec4 uRect; uniform vec3 uFit; uniform vec2 uRes, uTexel;
 uniform sampler2D uCover, uGrain;
 uniform vec3 uRamp[6]; uniform float uStops[6]; uniform int uCount; uniform vec4 uFx; uniform vec2 uLevels, uCoverSize;
-uniform sampler2D uStrips, uFaceMap; uniform vec4 uFace; uniform vec3 uYou, uCast; uniform vec2 uZone[3];
+uniform sampler2D uStrips, uFaceMap, uWindow; uniform vec4 uOn; uniform vec3 uView; uniform vec2 uShift; uniform float uWindowOn, uGrow; uniform vec4 uFace; uniform vec3 uYou, uCast; uniform vec2 uZone[3];
 uniform float uCoverAspect, uScene, uFaceOn, uNatural, uCut;
 uniform float uTime, uBeat, uDim, uTurn; uniform int uStyle;
 vec2 camUV(vec2 s){ if(uFit.z>.5) s.x=1.-s.x; return (s-.5)*uFit.xy+.5; }
@@ -134,11 +135,11 @@ export class Renderer {
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
     for (const n of ['uRect', 'uFit', 'uRes', 'uTexel', 'uTime', 'uBeat', 'uStyle', 'uVideo', 'uMask', 'uTitle',
-      'uCover', 'uCoverAspect', 'uStrips', 'uFaceMap', 'uFace', 'uYou', 'uCast', 'uZone', 'uScene', 'uFaceOn', 'uNatural', 'uCut',
+      'uCover', 'uCoverAspect', 'uStrips', 'uFaceMap', 'uFace', 'uYou', 'uCast', 'uZone', 'uScene', 'uFaceOn', 'uNatural', 'uCut', 'uWindow', 'uOn', 'uView', 'uShift', 'uWindowOn', 'uGrow',
       'uDim', 'uTurn', 'uGrain', 'uRamp', 'uStops', 'uCount', 'uFx', 'uLevels', 'uCoverSize'])
       this.u[n] = gl.getUniformLocation(this.prog, n);
     gl.uniform1i(this.u.uVideo, 0); gl.uniform1i(this.u.uMask, 1); gl.uniform1i(this.u.uTitle, 2); gl.uniform1i(this.u.uCover, 3); gl.uniform1i(this.u.uGrain, 4);
-    gl.uniform1i(this.u.uStrips, 8); gl.uniform1i(this.u.uFaceMap, 9);
+    gl.uniform1i(this.u.uStrips, 8); gl.uniform1i(this.u.uFaceMap, 9); gl.uniform1i(this.u.uWindow, 10);
     this.stick = program(gl, STICK_VERT, STICK_FRAG);
     this.su = {};
     for (const n of ['uAt', 'uSize', 'uRes', 'uAngle', 'uFlip', 'uPic', 'uMask', 'uFit', 'uBehind', 'uShadow'])
@@ -258,7 +259,7 @@ export class Renderer {
   }
 
   forgetScene(s) {
-    for (const k of [s?.ground, s?.extras, s?.strips, s?.map]) {
+    for (const k of [s?.ground, s?.extras, s?.strips, s?.map, s?.window?.data]) {
       const t = this.covers.get(k);
       if (t) { this.gl.deleteTexture(t); this.covers.delete(k); }
     }
@@ -355,8 +356,14 @@ export class Renderer {
         // Only Auto swaps you in with their colours; the other effects keep their own treatment.
         const s = p.star && p.look.scene.strips && p.look.effect === 'Auto' && you ? p.look.scene : null;
         gl.uniform1f(u.uScene, s ? 1 : 0);
+        // Framing: which part of the camera picture lands in this cover, and how much closer.
+        const k = W / innerWidth, v = p.star ? p.view : null;
+        gl.uniform3f(u.uView, v ? v.x * k / W : 0, v ? v.y * k / H : 0, v ? v.zoom : 1); gl.uniform2f(u.uShift, v ? v.dx * k / W : 0, v ? v.dy * k / H : 0);
         if (s) {
-          const k = W / innerWidth, f = you.face;
+          const f = you.face, on = s.face;
+          gl.uniform1f(u.uWindowOn, s.window && on ? 1 : 0); gl.uniform1f(u.uGrow, GROW);
+          if (s.window) { gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, this.dataTexture(s.window.data, s.window.w, s.window.h)); }
+          if (on) gl.uniform4f(u.uOn, on.x, on.y, on.w, on.tilt);
           gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.dataTexture(s.strips, 64, 4));
           gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.dataTexture(s.map, 256, 512));
           gl.uniform1f(u.uFaceOn, f ? 1 : 0); gl.uniform4f(u.uFace, (f?.x ?? 0) * k, (f?.y ?? 0) * k, (f?.width ?? 1) * k, f?.tilt ?? 0);

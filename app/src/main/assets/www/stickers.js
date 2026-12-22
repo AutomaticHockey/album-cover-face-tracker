@@ -41,9 +41,12 @@ export class Swing {
   }
 }
 
+// Accessories sit slightly proud of the face, or they look shrunken.
+export const GROW = 1.1;
+
 /** Something lifted off the cover's own head, put on yours in the same position. `on` is the face it came from. */
 export function transplant(on, aspect, face, swing = 0) {
-  const w = face.width / on.w * 1.12, h = w / aspect, a = face.tilt - on.tilt + swing * .25, x = (.5 - on.x) * w, y = (.5 - on.y) * h;
+  const w = face.width / on.w * GROW, h = w / aspect, a = face.tilt - on.tilt + swing, x = (.5 - on.x) * w, y = (.5 - on.y) * h;
   return [{ x: face.x + x * Math.cos(a) - y * Math.sin(a), y: face.y + x * Math.sin(a) + y * Math.cos(a), w, h, angle: a }];
 }
 

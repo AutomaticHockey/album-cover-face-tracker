@@ -34,3 +34,23 @@ export class Pace {
     return true;
   }
 }
+
+/**
+ * Frames you like the star of the cover: closer if you are far away, and near where they stood.
+ * Within that spot you still move freely, and stepping out of the cover leaves it empty.
+ * @param face  you on screen, in pixels
+ * @param r     the cover on screen, in pixels
+ * @param slot  where the star was, 0..1 of the cover
+ */
+export function frameYou(old, face, r, slot, dt) {
+  const v = old ?? { zoom: 1, dx: 0, dy: 0 }; if (!face) return v;
+  const size = Math.min(.40, Math.max(.27, slot.w * .72)) * r.w;
+  let zoom = Math.min(2.3, Math.max(1, size / face.width));
+  const cx = r.x + r.w * Math.min(.62, Math.max(.38, slot.x)), cy = r.y + r.h * Math.min(.5, Math.max(.37, slot.y));
+  const out = Math.max(Math.abs(face.x - r.x - r.w / 2) / r.w, Math.abs(face.y - r.y - r.h / 2) / r.h), inside = Math.min(1, Math.max(0, (.78 - out) / .2));
+  const hold = (p, c, room) => Math.min(c + room, Math.max(c - room, p)) - p;
+  zoom = 1 + (zoom - 1) * inside;
+  const to = { zoom, dx: hold(face.x, cx, r.w * .09) * inside, dy: hold(face.y, cy, r.h * .06) * inside };
+  const ease = (a, b, t) => old ? a + (b - a) * (1 - Math.exp(-dt / t)) : b;
+  return { zoom: ease(v.zoom, to.zoom, 420), dx: ease(v.dx, to.dx, 200), dy: ease(v.dy, to.dy, 200) };
+}

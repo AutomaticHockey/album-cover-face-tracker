@@ -1,5 +1,6 @@
 // Everything that turns a picture into something the renderer can use.
 import { analyse, surface } from './analyse.js';
+import { average } from './collage.js';
 import { cast, faceTexture, stripTexture } from './scene.js';
 import { think } from './think.js';
 
@@ -8,9 +9,15 @@ const MAX = 1024;
 
 function shrink(source, w, h, max) {
   const k = Math.min(1, max / Math.max(w, h));
-  const c = document.createElement('canvas');
+  const c = document.createElement('canvas'), g = c.getContext('2d');
   c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-  c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+  // Browsers skip pixels when shrinking, which fakes extra grain. Averaging them keeps the picture's own.
+  if (max >= 512 && k < .95) {
+    const big = document.createElement('canvas'), q = Math.min(1, max * 2 / Math.max(w, h)), b = big.getContext('2d', { willReadFrequently: true });
+    big.width = Math.max(1, Math.round(w * q)); big.height = Math.max(1, Math.round(h * q)); b.imageSmoothingQuality = 'high'; b.drawImage(source, 0, 0, big.width, big.height);
+    const out = g.createImageData(c.width, c.height); out.data.set(average(b.getImageData(0, 0, big.width, big.height).data, big.width, big.height, c.width, c.height));
+    g.putImageData(out, 0, 0);
+  } else g.drawImage(source, 0, 0, c.width, c.height);
   return c;
 }
 
@@ -56,7 +63,8 @@ export async function makeScene(look, mask, mw, mh, faces) {
   return {
     ground: canvasOf(r.ground, w, h), face: r.face,
     extras: r.extras && r.face ? { image: canvasOf(r.extras, w, h) } : null,
-    strips: r.look && stripTexture(r.look), map: r.look && faceTexture(r.look),
+    strips: r.look && stripTexture(r.look), map: r.look && (r.window ? new Uint8Array(256 * 512 * 4) : faceTexture(r.look)),
+    window: r.window && { ...r.window, data: Uint8Array.from({ length: r.window.a.length * 4 }, (_, i) => i % 4 ? i % 4 === 1 ? r.window.edge[i >> 2] : 255 : r.window.a[i >> 2]) }, slot: r.slot,
     natural: r.look?.natural ? 1 : 0, cut: Math.min(1, Math.max(0, ((r.look?.cut ?? 0) - .12) / .1)), cast: cast(rgba),
   };
 }

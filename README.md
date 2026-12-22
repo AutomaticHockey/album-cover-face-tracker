@@ -34,7 +34,10 @@ When a cover has a person on it, the app takes them out and puts you in their pl
 1. Finds the person with the same small model that cuts you out, plus loose hair and sleeves it missed.
 2. Rebuilds the background behind them. Plain ones are blended; busy ones are rebuilt from patches of the rest of the picture.
 3. Keeps things on their head, such as horns or dark glasses, and pins them to your face.
-4. Colours your skin, hair and clothes from theirs, including blocks of face paint or collage. Where the cover shows ordinary skin of any shade, your own skin shows instead.
+4. Colours your skin, hair and clothes from theirs, including face paint. Where the cover shows ordinary skin of any shade, your own skin shows instead.
+
+5. Spots paper pasted over a face, as in a collage, by its different grain. The cut shapes stay crisp and your real face shows through them.
+6. Moves and zooms you to fill the space the person left.
 
 This happens once per cover, on the phone, in the background. Set **Original** to Shown to bring the person back. For covers starring a character, cut the character out: it leaves the cover and you wear it.
 
@@ -65,6 +68,7 @@ A small Android wrapper around a web page in `app/src/main/assets/www`:
 | `analyse.js` | Measures a cover's colours, flatness and texture |
 | `covers.js` | Prepares and stores the pictures you add |
 | `understand.js` | Works out who is on a cover, what they wear, and the colours of each part |
+| `collage.js` | Finds paper pasted onto a cover photo by its grain, and shrinks pictures without losing it |
 | `erase.js` | Rebuilds the background behind them |
 | `scene.js`, `think.js`, `brain.js` | Prepare that for drawing, on a background thread |
 | `cutout.js`, `cutter.js` | Trim an object off a cover, and the screen for circling it |

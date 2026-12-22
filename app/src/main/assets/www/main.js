@@ -4,7 +4,7 @@ import { Clip, canRecord, canSave, savePhoto } from './capture.js';
 import { EFFECTS, KIND, lookFromBlob, makeScene, makeSticker, photos, setEffect, study, wholeCover } from './covers.js';
 import { openCutter } from './cutter.js';
 import { Gestures, coverFit } from './gestures.js';
-import { FLIP, Pace, around, flip, land } from './motion.js';
+import { FLIP, Pace, around, flip, frameYou, land } from './motion.js';
 import { Renderer } from './renderer.js';
 import { readYou } from './scene.js';
 import { PLACES, SIZES, Swing, arrange, follow, readFace, transplant } from './stickers.js';
@@ -22,7 +22,7 @@ const load = k => { try { return localStorage.getItem(k); } catch { return null;
 const state = {
   look: null, panels: [], facing: 'user',
   smooth: load('quality') === 'smooth',
-  auto: true, music: load('music') === 'on', turn: null, peek: 0, face: null, faceTime: 0, wearing: false,
+  auto: true, music: load('music') === 'on', turn: null, view: null, peek: 0, face: null, faceTime: 0, wearing: false,
   running: false, frame: 0, stamp: 0, person: false,
 };
 const looks = {
@@ -231,12 +231,20 @@ function tick(now) {
   if (state.wearing && !tracker.face) tracker.loadFace().catch(e => console.warn('Face tracking unavailable', e));
   const dt = Math.min(100, now - (state.last ?? now)); state.last = now;
   const lean = swing.step(state.wearing ? state.face : null, dt);
+  // You, as framed inside each cover. Dropped covers remember their framing; the held one has its own.
   for (const p of panels) {
-    const own = p.star && state.face && p.look.scene.extras;
+    const s = p.star && p.look.scene.slot, keep = state.panels[panels.indexOf(p)] ?? state; p.view = null;
+    if (!s || !state.face) continue;
+    const r = { x: p.x * innerWidth, y: p.y * innerHeight, w: p.w * innerWidth, h: p.h * innerHeight };
+    keep.view = frameYou(keep.view, state.face, r, s, dt); p.view = { ...keep.view, x: state.face.x, y: state.face.y };
+    p.face = { ...state.face, x: state.face.x + p.view.dx, y: state.face.y + p.view.dy, width: state.face.width * p.view.zoom };
+  }
+  for (const p of panels) {
+    const face = p.face ?? state.face, own = p.star && state.face && p.look.scene.extras;
     p.worn = state.face && p.look.stickers?.map(t => ({
-      sticker: t, quads: arrange(t.place, t.size, t.image.width / t.image.height, state.face, now, lean).map(q => ({ ...q, w: q.w * (1 + .10 * pulse), h: q.h * (1 + .10 * pulse) })),
+      sticker: t, quads: arrange(t.place, t.size, t.image.width / t.image.height, face, now, lean).map(q => ({ ...q, w: q.w * (1 + .10 * pulse), h: q.h * (1 + .10 * pulse) })),
     }));
-    if (own) p.worn = [{ sticker: own, quads: transplant(p.look.scene.face, p.look.image.width / p.look.image.height, state.face, lean) }, ...p.worn];
+    if (own) p.worn = [{ sticker: own, quads: transplant(p.look.scene.face, p.look.image.width / p.look.image.height, face, p.look.scene.window ? 0 : lean * .25) }, ...p.worn];
   }
   // The record peeks out as you pinch, then slides out once you let the cover go.
   state.peek += ((state.hot && live ? .3 : 0) - state.peek) * (1 - Math.exp(-dt / 70));
