@@ -1,4 +1,6 @@
 // Everything that turns a picture into something the renderer can use.
+import { analyse, surface } from './analyse.js';
+
 export const KIND = { photo: 3, spotify: 4 };
 const MAX = 1024;
 
@@ -36,10 +38,34 @@ function makeLook(kind, source, w, h, info) {
   return { kind, image, palette: palette(data), ...info };
 }
 
+/** Ways to treat you. Auto copies the cover; the rest override it. */
+export const EFFECTS = ['Auto', 'Smooth', 'Poster', 'Dots', 'Lines'];
+
+export function setEffect(look, name) {
+  look.effect = EFFECTS.includes(name) ? name : 'Auto';
+  const { flat, lines } = look.match, t = look.texture;
+  look.fx = {
+    Auto: [flat, 0, lines, t], Smooth: [0, 0, 0, t], Poster: [1, 0, 0, t], Dots: [.8, 1, 0, 0], Lines: [1, 0, 1, t],
+  }[look.effect];
+}
+
+/** Studies the cover. `person` says where someone appears on it, once tracking has loaded. */
+export function study(look, person) {
+  const c = shrink(look.image, look.image.width, look.image.height, 96);
+  look.match = analyse(c.getContext('2d').getImageData(0, 0, c.width, c.height).data, c.width, c.height, person);
+  setEffect(look, look.effect);
+}
+
 export async function lookFromBlob(blob, info) {
   const b = await createImageBitmap(blob);
   const look = makeLook(KIND.photo, b, b.width, b.height, info);
   b.close();
+  const { width: w, height: h } = look.image;
+  const s = surface(look.image.getContext('2d').getImageData(0, 0, w, h).data, w, h);
+  look.grain = document.createElement('canvas'); look.grain.width = look.grain.height = 256;
+  look.grain.getContext('2d').putImageData(new ImageData(s.tile, 256, 256), 0, 0);
+  look.texture = .7 * Math.min(1, s.strength / .01); // the tile is stored at double strength
+  study(look);
   return look;
 }
 
@@ -77,6 +103,10 @@ async function store(mode, act) {
 }
 export const photos = {
   all: () => store('readonly', s => s.getAll()),
+  async effect(id, effect) {
+    const item = await store('readonly', s => s.get(id));
+    if (item) await store('readwrite', s => s.put({ ...item, effect }));
+  },
   remove: id => store('readwrite', s => s.delete(id)),
   async add(file) {
     const b = await createImageBitmap(file), c = shrink(b, b.width, b.height, MAX);

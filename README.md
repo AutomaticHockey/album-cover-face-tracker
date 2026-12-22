@@ -15,7 +15,9 @@ Tap the screen for the buttons: Covers, Next, Clear, Flip camera, and Quality (u
 
 ## Real covers
 
-**From your phone.** Covers > Add from phone. You appear in front of the picture, inked in its colours. Pictures stay on the phone.
+**From your phone.** Covers > Add from phone. You appear in front of the picture, treated to match it. Pictures stay on the phone.
+
+The match is measured, not generated: the app finds the person on the cover, takes their main colours, checks whether the art is flat or photographic, and lifts its surface texture. Tap **Effect** to override it with Smooth, Poster, Dots or Lines.
 
 **From Spotify.** Shows covers from your most played artists of the last 7 days. Spotify only shares your last 50 plays, so gaps are filled from your top songs of the last 4 weeks. Spotify's design rules say its artwork can't be cropped, covered or altered, so you hold these up whole while the room takes on their colours.
 
@@ -38,6 +40,7 @@ A small Android wrapper around a web page in `app/src/main/assets/www`:
 | `tracker.js` | Finds hands and cuts you out from the background (MediaPipe) |
 | `gestures.js` | Turns hand positions into the frame, pinch and hands-together |
 | `styles.js` | The three cover looks, as shaders |
+| `analyse.js` | Measures a cover's colours, flatness and texture |
 | `covers.js` | Prepares pictures, picks their colours, stores the ones you add |
 | `spotify.js` | Logs in to Spotify and chooses your covers |
 | `renderer.js` | Draws the camera and covers (WebGL 2) |

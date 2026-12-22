@@ -1,4 +1,5 @@
-import { KIND, lookFromBlob, lookFromSpotify, photos, wholeCover } from './covers.js';
+import { levels } from './analyse.js';
+import { EFFECTS, KIND, lookFromBlob, lookFromSpotify, photos, setEffect, study, wholeCover } from './covers.js';
 import { Gestures, coverFit } from './gestures.js';
 import { Renderer } from './renderer.js';
 import * as spotify from './spotify.js';
@@ -63,8 +64,34 @@ function explain(e) {
   return 'Could not start: ' + (e?.message ?? e);
 }
 
+/** Finds the person on a cover with the cutout model the app already has, and copies their colours. */
+function studyPerson(look) {
+  if (!tracker || look.studied) return;
+  look.studied = true;
+  state.stamp += 1;
+  try {
+    tracker.findPerson(look.image, state.stamp, (d, w, h) => study(look, (u, v) =>
+      d[Math.min(h - 1, Math.floor(v * h)) * w + Math.min(w - 1, Math.floor(u * w))]));
+  } catch (e) { console.warn('Could not study cover', e); }
+}
+
+// Brightness range of you on camera, checked a couple of times a second.
+const probe = document.createElement('canvas'); probe.width = 48; probe.height = 27;
+const probeCtx = probe.getContext('2d', { willReadFrequently: true });
+const range = [.05, .9];
+function measure(mask, w, h) {
+  probeCtx.drawImage(video, 0, 0, 48, 27);
+  const found = levels(probeCtx.getImageData(0, 0, 48, 27).data, i => {
+    const x = i % 48, y = (i - x) / 48;
+    return mask[Math.floor((y + .5) / 27 * h) * w + Math.floor((x + .5) / 48 * w)] > .6;
+  });
+  if (found) for (const i of [0, 1]) range[i] += (found[i] - range[i]) * .35;
+}
+
 function choose(look, quiet) {
   state.look = look;
+  $('b-effect').hidden = look.kind !== KIND.photo;
+  if (look.kind === KIND.photo) studyPerson(look);
   if (!quiet) say(look.name);
 }
 
@@ -122,7 +149,10 @@ function tick(now) {
       for (const e of r.events) e === 'stamp' ? stamp(r.box) : nextStyle();
     }
     if (turn !== 0 && (state.box || state.panels.length)) {
-      tracker.findPerson(video, state.stamp, (d, w, h) => renderer.uploadMask(d, w, h));
+      tracker.findPerson(video, ++state.stamp, (d, w, h) => {
+        renderer.uploadMask(d, w, h);
+        if (state.frame % 15 < 2 && state.look.kind === KIND.photo) measure(d, w, h);
+      });
       state.person = true;
     }
   }
@@ -136,7 +166,7 @@ function tick(now) {
     frame = { x: live.x - gx, y: live.y - gy, w: live.w + gx * 2, h: live.h + gy * 2, hot: state.hot };
   }
   const wash = panels.findLast(p => p.look.kind === KIND.spotify)?.look.palette;
-  renderer.draw(video, fit, panels, frame, now, wash);
+  renderer.draw(video, fit, panels, frame, now, wash, range);
   credit(panels);
 }
 
@@ -150,6 +180,7 @@ $('start').onclick = async () => {
     await openCamera();
     note.textContent = 'Loading hand tracking…';
     tracker ??= await Tracker.load();
+    looks.photo.forEach(studyPerson);
     $('intro').hidden = true; bar.hidden = false;
     state.running = true;
     wakeBar(); say('Hold up both hands', 3500);
@@ -168,6 +199,13 @@ const reopen = async message => {
 };
 
 $('b-style').onclick = nextStyle;
+$('b-effect').onclick = () => {
+  const look = state.look;
+  if (look.kind !== KIND.photo) return;
+  setEffect(look, EFFECTS[(EFFECTS.indexOf(look.effect) + 1) % EFFECTS.length]);
+  say('Effect: ' + look.effect);
+  photos.effect(look.id, look.effect).catch(e => console.warn(e));
+};
 $('b-clear').onclick = () => { state.panels = []; say('Cleared'); };
 $('b-flip').onclick = () => { state.facing = state.facing === 'user' ? 'environment' : 'user'; reopen(); };
 $('b-quality').onclick = () => {
@@ -217,7 +255,7 @@ function tile(look) {
 /** Takes covers off the screen before their pictures are thrown away. */
 function retire(old) {
   state.panels = state.panels.filter(p => !old.includes(p.look));
-  if (old.includes(state.look)) state.look = looks.builtin[0];
+  if (old.includes(state.look)) choose(looks.builtin[0], true);
   old.forEach(l => renderer?.forget(l));
 }
 
@@ -267,7 +305,7 @@ $('s-file').onchange = async e => {
   for (const f of files) {
     try {
       const p = await photos.add(f);
-      looks.photo.push(last = await lookFromBlob(p.blob, { id: p.id, name: p.name, sub: 'Your picture' }));
+      looks.photo.push(last = await lookFromBlob(p.blob, { id: p.id, name: p.name, sub: 'Your picture', effect: p.effect }));
     } catch (err) { console.warn(err); failed++; }
   }
   if (last) choose(last, true);
@@ -284,7 +322,7 @@ window.albumHandsReturn = async link => {
 (async () => {
   try {
     for (const p of await photos.all()) {
-      try { looks.photo.push(await lookFromBlob(p.blob, { id: p.id, name: p.name, sub: 'Your picture' })); }
+      try { looks.photo.push(await lookFromBlob(p.blob, { id: p.id, name: p.name, sub: 'Your picture', effect: p.effect })); }
       catch (e) { console.warn(e); }
     }
     if (looks.photo.length) choose(looks.photo[0], true);

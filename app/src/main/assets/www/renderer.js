@@ -9,7 +9,9 @@ precision highp float;
 in vec2 vP; in vec2 vS; out vec4 o;
 uniform sampler2D uVideo, uMask, uTitle;
 uniform vec4 uRect; uniform vec3 uFit; uniform vec2 uRes, uTexel;
-uniform sampler2D uCover; uniform float uCoverAspect, uWash, uRound; uniform vec3 uPal[3];
+uniform sampler2D uCover, uGrain;
+uniform vec3 uRamp[6]; uniform float uStops[6]; uniform int uCount; uniform vec4 uFx; uniform vec2 uLevels, uCoverSize;
+ uniform float uCoverAspect, uWash, uRound; uniform vec3 uPal[3];
 uniform float uTime, uBeat; uniform int uStyle;
 vec2 camUV(vec2 s){ if(uFit.z>.5) s.x=1.-s.x; return (s-.5)*uFit.xy+.5; }
 vec3 cam(vec2 s){ return texture(uVideo,camUV(s)).rgb; }
@@ -71,9 +73,10 @@ export class Renderer {
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
     for (const n of ['uRect', 'uFit', 'uRes', 'uTexel', 'uTime', 'uBeat', 'uStyle', 'uVideo', 'uMask', 'uTitle',
-      'uCover', 'uCoverAspect', 'uWash', 'uRound', 'uPal'])
+      'uCover', 'uCoverAspect', 'uWash', 'uRound', 'uPal',
+      'uGrain', 'uRamp', 'uStops', 'uCount', 'uFx', 'uLevels', 'uCoverSize'])
       this.u[n] = gl.getUniformLocation(this.prog, n);
-    gl.uniform1i(this.u.uVideo, 0); gl.uniform1i(this.u.uMask, 1); gl.uniform1i(this.u.uTitle, 2); gl.uniform1i(this.u.uCover, 3);
+    gl.uniform1i(this.u.uVideo, 0); gl.uniform1i(this.u.uMask, 1); gl.uniform1i(this.u.uTitle, 2); gl.uniform1i(this.u.uCover, 3); gl.uniform1i(this.u.uGrain, 4);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     this.covers = new Map(); // look -> texture, rebuilt if the graphics context is lost
     this.video = this.texture(); this.mask = this.texture();
@@ -121,9 +124,24 @@ export class Renderer {
     return t;
   }
 
+  grainTexture(look) {
+    const gl = this.gl;
+    let t = this.covers.get(look.grain);
+    if (!t) {
+      t = this.texture();
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, look.grain);
+      this.covers.set(look.grain, t);
+    }
+    return t;
+  }
+
   forget(look) {
-    const t = this.covers.get(look);
-    if (t) { this.gl.deleteTexture(t); this.covers.delete(look); }
+    for (const k of [look, look.grain]) {
+      const t = this.covers.get(k);
+      if (t) { this.gl.deleteTexture(t); this.covers.delete(k); }
+    }
   }
 
   resize() {
@@ -132,7 +150,7 @@ export class Renderer {
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
   }
 
-  draw(video, fit, panels, frame, time, wash) {
+  draw(video, fit, panels, frame, time, wash, levels) {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     this.resize();
@@ -157,6 +175,14 @@ export class Renderer {
         gl.bindTexture(gl.TEXTURE_2D, this.coverTexture(p.look));
         gl.uniform1f(u.uCoverAspect, image.width / image.height);
         gl.uniform3fv(u.uPal, palette);
+        const { match, fx } = p.look;
+        if (match) {
+          gl.activeTexture(gl.TEXTURE4);
+          gl.bindTexture(gl.TEXTURE_2D, this.grainTexture(p.look));
+          gl.uniform3fv(u.uRamp, match.ramp); gl.uniform1fv(u.uStops, match.stops);
+          gl.uniform1i(u.uCount, match.count); gl.uniform4fv(u.uFx, fx);
+          gl.uniform2fv(u.uLevels, levels); gl.uniform2f(u.uCoverSize, image.width, image.height);
+        }
       } else {
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, this.titles[kind]);

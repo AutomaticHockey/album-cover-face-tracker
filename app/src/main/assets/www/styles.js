@@ -84,10 +84,12 @@ vec3 lastTram(vec2 q, vec3 ink, float side){
   float edge=smoothstep(.05,.5,m)*(1.-smoothstep(.5,.95,m)); c=mix(c,lime,edge);
   return mix(mix(c,ink0,ink.b),vec3(.93,.96,.86),ink.g);
 }
-// 3: a picture you added. You stand in front of it, inked in its own colours.
-vec3 inked(vec3 c){
-  float l=smoothstep(.06,.88,luma(c));
-  return l<.5?mix(uPal[0],uPal[1],smoothstep(0.,1.,l*2.)):mix(uPal[1],uPal[2],smoothstep(0.,1.,l*2.-1.));
+// 3: a picture you added. You stand in front, treated the way the cover itself is made.
+float tone(vec2 s){ return clamp((luma(cam(s))-uLevels.x)/max(uLevels.y-uLevels.x,.1),0.,1.); }
+vec3 ramp(float l, float w){
+  vec3 c=uRamp[0];
+  for(int i=1;i<6;i++){ if(i>=uCount) break; c=mix(c,uRamp[i],smoothstep(uStops[i-1]-w,uStops[i-1]+w,l)); }
+  return c;
 }
 vec3 myCover(vec2 q, float side){
   vec2 size=uRect.zw*uRes; float a=size.x/size.y;
@@ -95,7 +97,20 @@ vec3 myCover(vec2 q, float side){
   vec3 bg=texture(uCover,(vP-.5)*k+.5).rgb;
   float m=person(vS), sh=person(vS+vec2(-7.,-7.)*uTexel);
   bg*=1.-.35*sh*(1.-m);
-  return mix(bg,inked(cam(vS)),m);
+  if(m<=0.) return bg;
+  float flatness=uFx.x, dots=uFx.y, lines=uFx.z;
+  vec2 t=uTexel*max(1.,side/420.);
+  float l=tone(vS), r=tone(vS+vec2(t.x,0.)*1.5), e=tone(vS-vec2(t.x,0.)*1.5), d=tone(vS+vec2(0.,t.y)*1.5), u=tone(vS-vec2(0.,t.y)*1.5);
+  float calm=(l+r+e+d+u)/5.;
+  float v=mix(l,calm,max(flatness,dots));
+  vec2 g=fract(mat2(.866,.5,-.5,.866)*q*62.)-.5;
+  v+=dots*(.42-length(g)*1.25)*.34;
+  vec3 me=ramp(v,mix(.15,.018,max(flatness,dots)));
+  me+=(l-luma(me))*.38*(1.-max(flatness,dots));           // keep photographic shading
+  float edge=smoothstep(.10,.30,length(vec2(r-e,d-u)));
+  me=mix(me,uRamp[0]*.55,edge*lines);
+  me+=(texture(uGrain,vP*uCoverSize/256.).r-.50196)*uFx.w; // the cover's own surface
+  return mix(bg,clamp(me,0.,1.),m);
 }
 vec3 cover(vec2 q, vec3 ink, float side){
   if(uStyle==3) return myCover(q,side);
