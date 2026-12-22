@@ -325,7 +325,7 @@ export class Renderer {
       if (image) {
         gl.activeTexture(gl.TEXTURE3);
         gl.bindTexture(gl.TEXTURE_2D, this.coverTexture(p.look));
-        gl.uniform1f(u.uCoverAspect, image.width / image.height);
+        gl.uniform1f(u.uCoverAspect, image.width / image.height * (p.squash ?? 1));
         gl.activeTexture(gl.TEXTURE4);
         gl.bindTexture(gl.TEXTURE_2D, this.grainTexture(p.look));
         gl.uniform3fv(u.uRamp, match.ramp); gl.uniform1fv(u.uStops, match.stops);

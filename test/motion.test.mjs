@@ -16,11 +16,13 @@ test('silence, hum and chatter do not count as beats', () => {
 });
 test('flip closes, swaps sides, and opens again', () => {
   assert.equal(flip(0).width, 1); assert.equal(flip(0).turned, false);
+  assert.deepEqual(flip(-300), flip(0), 'a late frame must not show the far side');
   assert.ok(flip(FLIP / 2).width < .05); assert.deepEqual(flip(FLIP), { width: 1, turned: true });
 });
 test('landing settles at full size, and resizing keeps the middle', () => {
   assert.ok(land(0) > 1.05 && Math.abs(land(850) - 1) < .002 && land(5000) === 1);
   const r = around({ x: .2, y: .2, w: .4, h: .2, look: 1 }, .5); assert.ok(Math.abs(r.x + r.w / 2 - .4) < 1e-9 && r.look === 1);
+  assert.equal(r.squash, 1); assert.equal(around(r, .5, 1).squash, .5);
 });
 test('steps down only when it stays slow', () => {
   const run = (gap, n) => { const p = new Pace(); let t = 0, c = 0; for (let i = 0; i < n; i++) c += p.step(t += gap) ? 1 : 0; return c; };
