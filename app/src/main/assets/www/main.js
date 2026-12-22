@@ -1,7 +1,10 @@
 import { levels } from './analyse.js';
+import { Beat, Listener } from './beat.js';
+import { Clip, canRecord, canSave, savePhoto } from './capture.js';
 import { EFFECTS, KIND, lookFromBlob, makeSticker, photos, setEffect, study, wholeCover } from './covers.js';
 import { openCutter } from './cutter.js';
 import { Gestures, coverFit } from './gestures.js';
+import { FLIP, Pace, around, flip, land } from './motion.js';
 import { Renderer } from './renderer.js';
 import { PLACES, SIZES, Swing, arrange, follow, readFace } from './stickers.js';
 import { STYLES } from './styles.js';
@@ -9,6 +12,7 @@ import { Tracker } from './tracker.js';
 
 const $ = id => document.getElementById(id);
 const video = $('cam'), hint = $('hint'), bar = $('bar');
+const MAX_CLIP = 3 * 60 * 1000;
 const MAX_PANELS = 3, MAX_STICKERS = 3;
 
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
@@ -17,7 +21,7 @@ const load = k => { try { return localStorage.getItem(k); } catch { return null;
 const state = {
   look: null, panels: [], facing: 'user',
   smooth: load('quality') === 'smooth',
-  peek: 0, face: null, faceTime: 0, wearing: false,
+  auto: true, music: load('music') === 'on', turn: null, peek: 0, face: null, faceTime: 0, wearing: false,
   running: false, frame: 0, stamp: 0, person: false,
 };
 const looks = {
@@ -26,7 +30,8 @@ const looks = {
 };
 const allLooks = () => [...looks.photo, ...looks.builtin];
 state.look = looks.builtin[0];
-const gestures = new Gestures(), swing = new Swing();
+const gestures = new Gestures(), swing = new Swing(), pace = new Pace();
+let ears = null, beat = new Beat(), clip = null, counting = null, photoWanted = null;
 let renderer, tracker, hintTimer, idleTimer, lastVideoTime = -1, opening = null;
 
 function say(text, ms = 1400) {
@@ -36,8 +41,9 @@ function say(text, ms = 1400) {
 }
 
 function wakeBar() {
-  bar.classList.remove('idle'); clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => bar.classList.add('idle'), 4000);
+  for (const e of [bar, $('shutter')]) e.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { for (const e of [bar, $('shutter')]) e.classList.add('idle'); }, 4000);
 }
 
 function closeCamera() {
@@ -98,11 +104,12 @@ function drawBar() {
   $('now-name').textContent = look.name;
   $('b-effect').hidden = look.kind !== KIND.photo; $('b-place').hidden = $('b-size').hidden = !t;
   const show = (id, v) => { $(id).querySelector('b').textContent = v; };
-  show('b-effect', look.effect ?? ''); show('b-quality', state.smooth ? 'Low' : 'High');
+  show('b-effect', look.effect ?? ''); show('b-quality', state.smooth ? 'Low' : 'High'); show('b-music', state.music ? 'On' : 'Off');
   if (t) { show('b-place', t.place); show('b-size', SIZE_NAMES[SIZES.indexOf(t.size)] ?? 'Medium'); }
 }
 
 function choose(look, quiet) {
+  if (look !== state.look && state.box) state.turn = { from: state.look, at: performance.now() };
   state.look = look;
   drawBar();
   if (look.kind === KIND.photo) studyPerson(look);
@@ -125,6 +132,7 @@ function stamp(box) {
   state.panels.push({ ...place(box, state.look), born: performance.now(), out: state.peek });
   if (state.panels.length > MAX_PANELS) state.panels.shift();
   nextStyle();
+  state.turn = null; // the next cover is a fresh one, not the back of this one
 }
 
 function tick(now) {
@@ -165,22 +173,38 @@ function tick(now) {
 
   // Until the first cutout is ready there is nothing to put in a cover.
   const live = state.box && state.person ? place(state.box, state.look) : null;
-  const panels = live ? [...state.panels, live] : state.panels;
+  const pulse = ears ? beat.feed(ears.level(), now) : 0;
+  // Dropped sleeves land, everything breathes with the beat, and a held one turns over to the next.
+  const panels = state.panels.map(p => around(p, land(now - (p.born ?? -1e9)) * (1 + .022 * pulse)));
+  if (live) {
+    let shown = live;
+    const since = state.turn ? now - state.turn.at : FLIP;
+    if (since < FLIP) {
+      const f = flip(since);
+      shown = around(f.turned ? live : place(state.box, state.turn.from), f.width, 1 + .04 * (1 - f.width));
+    } else state.turn = null;
+    panels.push(around(shown, 1 + .022 * pulse));
+  }
   state.wearing = panels.some(p => p.look.stickers?.length);
   if (state.wearing && !tracker.face) tracker.loadFace().catch(e => console.warn('Face tracking unavailable', e));
   const dt = Math.min(100, now - (state.last ?? now)); state.last = now;
   const lean = swing.step(state.wearing ? state.face : null, dt);
   for (const p of panels) {
     p.worn = state.face && p.look.stickers?.map(t => ({
-      sticker: t, quads: arrange(t.place, t.size, t.image.width / t.image.height, state.face, now, lean),
+      sticker: t, quads: arrange(t.place, t.size, t.image.width / t.image.height, state.face, now, lean).map(q => ({ ...q, w: q.w * (1 + .10 * pulse), h: q.h * (1 + .10 * pulse) })),
     }));
   }
   // The record peeks out as you pinch, then slides out once you let the cover go.
   state.peek += ((state.hot && live ? .3 : 0) - state.peek) * (1 - Math.exp(-dt / 70));
-  if (live) live.out = state.peek;
   for (const p of state.panels) p.out += (1 - p.out) * (1 - Math.exp(-dt / 190));
-  const frame = live && { x: live.x, y: live.y, w: live.w, h: live.h, hot: state.hot };
-  renderer.draw(video, fit, panels, frame, now, range);
+  if (live) panels.at(-1).out = state.turn ? 0 : state.peek;
+  const frame = live && !clip && !photoWanted && { x: live.x, y: live.y, w: live.w, h: live.h, hot: state.hot };
+  renderer.draw(video, fit, panels, frame, now, range, pulse);
+  // The picture only exists until the browser shows it, so a photo has to be taken right here.
+  if (photoWanted) { const done = photoWanted; photoWanted = null; $('stage').toBlob(done, 'image/jpeg', .94); }
+  if (clip) $('clock').textContent = clockText(now - clip.from);
+  if (clip && now - clip.from > MAX_CLIP) stopClip();
+  if (state.auto && !clip && pace.step(now) && renderer.maxScale > .8) renderer.maxScale = Math.max(.75, Math.min(renderer.maxScale, devicePixelRatio) * .8);
 }
 
 $('start').onclick = async () => {
@@ -196,7 +220,9 @@ $('start').onclick = async () => {
     note.textContent = 'Loading hand tracking…';
     tracker ??= await Tracker.load();
     looks.photo.forEach(studyPerson);
-    $('intro').hidden = true; bar.hidden = false;
+    if (state.music) await listen().catch(e => { state.music = false; console.warn(e); });
+    drawBar();
+    $('intro').hidden = true; bar.hidden = false; $('shutter').hidden = !canSave; $('b-record').hidden = !canRecord;
     state.running = true;
     wakeBar(); say('Hold up both hands', 3500);
     requestAnimationFrame(tick);
@@ -212,6 +238,62 @@ const reopen = async message => {
   try { await openCamera(); if (message) say(message); }
   catch (e) { say(explain(e), 6000); }
 };
+
+async function listen() {
+  ears?.close(); ears = null;
+  const e = new Listener();
+  try { await e.open(); } catch (err) { e.close(); throw err; }
+  ears = e; beat = new Beat();
+}
+$('b-music').onclick = async () => {
+  if (state.music) { state.music = false; ears?.close(); ears = null; say('Music off'); }
+  else {
+    try { await listen(); state.music = true; say('Play something loud', 2200); }
+    catch (e) {
+      say(e?.name === 'NotAllowedError' ? 'Allow the microphone in your phone settings' : 'The microphone is not available', 3500);
+    }
+  }
+  save('music', state.music ? 'on' : 'off'); drawBar();
+};
+
+// ---- Photos and clips. Your hands are busy, so both count down first.
+const clockText = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+/** Resolves true after 3, 2, 1, or false if tapped away. */
+function countdown() {
+  const box = $('count'); let n = 3;
+  hint.classList.remove('on');
+  box.textContent = n; box.hidden = false;
+  return new Promise(done => {
+    const end = ok => { clearInterval(timer); box.hidden = true; counting = null; done(ok); };
+    const timer = setInterval(() => { if (--n) box.textContent = n; else end(true); }, 1000);
+    counting = () => end(false);
+  });
+}
+$('count').onclick = () => counting?.();
+$('b-photo').onclick = async () => {
+  if (counting || clip || !(await countdown())) return;
+  try {
+    const blob = await new Promise((ok, no) => { photoWanted = b => b ? ok(b) : no(new Error('Could not take the photo.')); });
+    await savePhoto(blob); say('Photo saved to your gallery', 2200);
+  } catch (e) { say(e.message, 4000); }
+};
+$('b-record').onclick = async () => {
+  if (clip) return stopClip();
+  if (counting || !(await countdown())) return;
+  try {
+    clip = new Clip($('stage')); clip.from = performance.now();
+    $('shutter').classList.add('on'); $('clock').hidden = false; $('clock').textContent = '0:00';
+    $('b-record').setAttribute('aria-label', 'Stop recording');
+    bar.classList.add('idle');
+  } catch (e) { clip = null; say(e.message, 4000); }
+};
+async function stopClip() {
+  const c = clip; if (!c) return;
+  clip = null;
+  $('shutter').classList.remove('on'); $('clock').hidden = true; $('b-record').setAttribute('aria-label', 'Record a clip');
+  wakeBar(); say('Saving…', 0);
+  try { await c.stop(); say('Clip saved to your gallery', 2200); } catch (e) { say(e.message, 4000); }
+}
 
 $('b-style').onclick = nextStyle;
 $('b-effect').onclick = () => {
@@ -382,8 +464,10 @@ document.fonts.ready.then(drawBar);
 // The camera is released while the app is in the background.
 document.addEventListener('visibilitychange', () => {
   if ($('intro').hidden === false) return;
-  if (document.hidden) { state.running = false; closeCamera(); }
-  else reopen().then(() => {
+  if (document.hidden) {
+    counting?.(); stopClip(); state.running = false; closeCamera(); ears?.close(); ears = null;
+  } else reopen().then(() => {
+    if (state.music) listen().catch(e => { state.music = false; drawBar(); console.warn(e); });
     if (!state.running) { state.running = true; requestAnimationFrame(tick); }
   });
 });

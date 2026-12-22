@@ -26,13 +26,14 @@ import android.webkit.WebView;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewClientCompat;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Shows the bundled web app full screen and lets it use the camera. */
 public class MainActivity extends Activity {
     private static final String HOST = WebViewAssetLoader.DEFAULT_DOMAIN;
     private static final String START = "https://" + HOST + "/assets/www/index.html";
-    private static final int CAMERA = 1;
+    private static final int CAPTURE = 1;
     private static final int PICTURES = 2;
 
     private WebView web;
@@ -75,7 +76,7 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                runOnUiThread(() -> askForCamera(request));
+                runOnUiThread(() -> askForCapture(request));
             }
 
             @Override
@@ -95,6 +96,10 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        // Shared storage without extra permissions needs Android 10.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            web.addJavascriptInterface(new GallerySaver(getContentResolver()), "AlbumHandsSave");
+        }
         web.loadUrl(START);
     }
 
@@ -125,31 +130,45 @@ public class MainActivity extends Activity {
         return response;
     }
 
-    private void askForCamera(PermissionRequest request) {
-        boolean ours = HOST.equals(request.getOrigin().getHost());
-        boolean camera = Arrays.asList(request.getResources())
-                .contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
-        if (!ours || !camera) {
-            request.deny();
-        } else if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            allow(request);
-        } else {
-            waiting = request;
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
+    /** Which phone permissions the page's request needs, or null if it asks for anything unexpected. */
+    private static List<String> needed(PermissionRequest request) {
+        List<String> names = new ArrayList<>();
+        for (String resource : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) names.add(Manifest.permission.CAMERA);
+            else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) names.add(Manifest.permission.RECORD_AUDIO);
+            else return null;
         }
+        return names;
     }
 
-    private static void allow(PermissionRequest request) {
-        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+    private boolean allowed(List<String> names) {
+        for (String name : names) {
+            if (checkSelfPermission(name) != PackageManager.PERMISSION_GRANTED) return false;
+        }
+        return true;
+    }
+
+    private void askForCapture(PermissionRequest request) {
+        List<String> names = HOST.equals(request.getOrigin().getHost()) ? needed(request) : null;
+        if (names == null || names.isEmpty()) {
+            request.deny();
+        } else if (allowed(names)) {
+            request.grant(request.getResources());
+        } else {
+            if (waiting != null) waiting.deny();
+            waiting = request;
+            requestPermissions(names.toArray(new String[0]), CAPTURE);
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code != CAMERA || waiting == null) return;
+        if (code != CAPTURE || waiting == null) return;
         PermissionRequest request = waiting;
         waiting = null;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) allow(request);
+        List<String> names = needed(request);
+        if (names != null && allowed(names)) request.grant(request.getResources());
         else request.deny();
     }
 

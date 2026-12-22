@@ -34,7 +34,7 @@ void main(){
     vec2 p=(vP-.5)*2.; float r=length(p), px=2./(uRect.w*uRes.y), a=atan(p.y,p.x);
     vec3 c=vec3(.075,.07,.085)+.022*sin(r*230.)*smoothstep(px*60.,px*20.,.06)+.03*step(.985,sin(r*21.));
     float shine=pow(abs(cos(a-.7)),14.)+.6*pow(abs(cos(a+.35)),26.);
-    c+=shine*.30*smoothstep(.36,.5,r)*smoothstep(1.,.9,r);
+    c+=shine*(.30+.35*uBeat)*smoothstep(.36,.5,r)*smoothstep(1.,.9,r);
     vec2 t=mat2(cos(uTurn),-sin(uTurn),sin(uTurn),cos(uTurn))*p;
     vec3 label=mix(uRamp[uCount/2],uRamp[uCount-1],step(abs(t.y+.14),.035)*step(abs(t.x),.2)+.8*step(abs(t.y-.13),.015)*step(abs(t.x),.14));
     label=mix(label,uRamp[uCount-1],step(.0,t.x*t.y)*.12);
@@ -301,7 +301,7 @@ export class Renderer {
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
   }
 
-  draw(video, fit, panels, frame, time, levels) {
+  draw(video, fit, panels, frame, time, levels, beat = 0) {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     this.resize();
@@ -314,7 +314,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.fine.set[0].t);
     gl.uniform3f(u.uFit, fit.sx, fit.sy, fit.mirror ? 1 : 0);
     gl.uniform2f(u.uRes, W, H); gl.uniform2f(u.uTexel, 1 / W, 1 / H);
-    gl.uniform1f(u.uTime, time / 1000 % 1000); gl.uniform1f(u.uBeat, 0);
+    gl.uniform1f(u.uTime, time / 1000 % 1000); gl.uniform1f(u.uBeat, beat);
     this.dim += ((panels.length ? 1 : 0) - this.dim) * .12;
     gl.uniform1f(u.uDim, this.dim);
     gl.uniform4f(u.uRect, 0, 0, 1, 1); gl.uniform1i(u.uStyle, -1);

@@ -26,4 +26,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk album-hands.apk
-          gh release create "v0.6.$GITHUB_RUN_NUMBER" album-hands.apk --target "$GITHUB_SHA" --title "Album Hands 0.6.$GITHUB_RUN_NUMBER" --notes "Download album-hands.apk and open it on your phone."
+          gh release create "v0.7.$GITHUB_RUN_NUMBER" album-hands.apk --target "$GITHUB_SHA" --title "Album Hands 0.7.$GITHUB_RUN_NUMBER" --notes "Download album-hands.apk and open it on your phone."

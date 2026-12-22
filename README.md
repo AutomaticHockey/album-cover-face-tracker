@@ -13,6 +13,14 @@ Point your phone's camera at yourself, stretch a frame between your hands, and e
 
 Tap the screen for the controls. The picture on the left opens your covers. Set Detail to Low if it lags.
 
+## Saving clips and photos
+
+The buttons on the right record a clip (up to three minutes) or take a photo, after a 3-second countdown. Both save to an Album Hands folder in your gallery without any buttons in the picture. Clips have no sound. Needs Android 10 or newer.
+
+## Music
+
+Turn **Music** on and the covers, records and cut-outs pulse with the bass of whatever is playing in the room.
+
 ## Your own covers
 
 Tap Covers > Add from phone. You appear in front of the picture, treated to match it. Pictures stay on the phone.
@@ -32,7 +40,7 @@ Tap Covers > Cut out, then draw a loop around an object with your finger, leavin
 
 ## Privacy
 
-The app has no internet permission, so camera video and pictures can't leave the phone.
+The app has no internet permission, so nothing can leave the phone. The microphone is only used while Music is on, and the sound is measured, never recorded.
 
 ## How it's built
 
@@ -47,6 +55,8 @@ A small Android wrapper around a web page in `app/src/main/assets/www`:
 | `covers.js` | Prepares and stores the pictures you add |
 | `cutout.js`, `cutter.js` | Trim an object off a cover, and the screen for circling it |
 | `stickers.js` | Attaches cut-outs to your face |
+| `capture.js` | Records clips and photos |
+| `beat.js`, `motion.js` | Beat detection, and how sleeves flip, land and pulse |
 | `renderer.js` | Draws the camera and covers (WebGL 2) |
 
 To add a cover, add an entry to `STYLES` and a matching function in `STYLE_GLSL`.

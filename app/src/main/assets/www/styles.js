@@ -26,9 +26,9 @@ export const STYLE_GLSL = `
 vec3 paperSun(vec2 q, vec3 ink, float side){
   vec3 paper=vec3(.95,.90,.78), coral=vec3(.93,.42,.30), teal=vec3(.05,.27,.30);
   vec2 c=q-vec2(0.,.08); float a=atan(c.y,c.x)+uTime*.05, r=length(c);
-  float ray=smoothstep(-.06,.06,sin(a*18.));
+  a+=uBeat*.045; float ray=smoothstep(-.06,.06,sin(a*18.));
   vec3 bg=mix(paper,mix(coral,vec3(.97,.70,.36),smoothstep(.2,.9,r)),ray*smoothstep(.16,.2,r));
-  bg=mix(bg,coral,1.-smoothstep(.29,.295,r));
+  bg=mix(bg,coral,1.-smoothstep(.29,.295,r/(1.+.07*uBeat)));
   bg=mix(bg,teal,ink.r);
   float m=person(vS), l=luma(cam(vS));
   l=smoothstep(.08,.85,l);
@@ -70,7 +70,7 @@ vec3 lastTram(vec2 q, vec3 ink, float side){
     float f=float(i), sp=.18+.14*f, w=5.-f; vec2 p=vec2(q.x*w+uTime*sp*w,q.y*w*1.7+f*.5);
     vec2 id=floor(p), g=abs(fract(p)-.5); float on=step(.62,hash(id+f*7.));
     float win=(1.-smoothstep(.26,.34+.05*f,g.x))*(1.-smoothstep(.16,.24+.05*f,g.y));
-    bg+=mix(amber,lime*.7,hash(id+3.))*win*on*(.16+.10*f)*smoothstep(.55,.0,abs(q.y+.05));
+    bg+=mix(amber,lime*.7,hash(id+3.))*win*on*(.16+.10*f)*(1.+1.8*uBeat)*smoothstep(.55,.0,abs(q.y+.05));
   }
   bg=mix(bg,lime,ink.r);
   float m=person(vS);
@@ -117,7 +117,7 @@ vec3 myCover(vec2 q, float side){
   me=mix(me,uRamp[0]*.55,edge*lines);
   // The cover's own surface, eased off in highlights where it would look like bad skin.
   me+=(texture(uGrain,vP*uCoverSize/256.).r-.50196)*uFx.w*(1.-.6*smoothstep(.45,.9,l));
-  me+=uRamp[uCount-1]*.22*smoothstep(.75,.35,textureLod(uMask,camUV(vS),3.).r)*(1.-dots); // thin rim of light
+  me+=uRamp[uCount-1]*.22*smoothstep(.75,.35,textureLod(uMask,camUV(vS),3.).r)*(1.-dots)*(1.+1.6*uBeat); // thin rim of light
   return mix(bg,clamp(me,0.,1.),m);
 }
 vec3 cover(vec2 q, vec3 ink, float side){
