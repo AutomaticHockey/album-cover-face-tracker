@@ -18,6 +18,8 @@
   <button id="b-covers">Covers</button>
   <button id="b-style">Next</button>
   <button id="b-effect" hidden>Effect</button>
+  <button id="b-place" hidden>Place</button>
+  <button id="b-size" hidden>Size</button>
   <button id="b-clear">Clear</button>
   <button id="b-flip">Flip</button>
   <button id="b-quality">Quality</button>
@@ -27,12 +29,23 @@
   <header><h2>Covers</h2><button id="s-close">Done</button></header>
   <div>
     <h3>Your pictures</h3>
-    <p>You appear in front of these, styled to match. Tap Effect on the main screen to try other looks.</p>
+    <p>You appear in front of these, styled to match. Cut something out of a cover to wear it.</p>
     <div class="row"><button id="s-add">Add from phone</button></div>
     <input id="s-file" type="file" accept="image/*" multiple hidden>
     <div class="grid" id="g-photo"></div>
   </div>
   <div><h3>Built in</h3><div class="grid" id="g-builtin"></div></div>
+</section>
+
+<section id="cutter" hidden>
+  <canvas id="c-view"></canvas>
+  <div>
+    <h2>Cut out</h2>
+    <p id="c-help" role="status"></p>
+    <h3>Trim background</h3>
+    <div class="row"><button id="c-exact">Off</button><button id="c-normal">Normal</button><button id="c-tight">More</button></div>
+    <div class="row"><button id="c-save">Use it</button><button id="c-cancel">Cancel</button></div>
+  </div>
 </section>
 
 <section id="intro">

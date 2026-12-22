@@ -1,4 +1,4 @@
-import { FilesetResolver, HandLandmarker, ImageSegmenter } from './vendor/vision.js';
+import { FaceDetector, FilesetResolver, HandLandmarker, ImageSegmenter } from './vendor/vision.js';
 
 async function create(Task, files, model, options) {
   const make = delegate => Task.createFromOptions(files, {
@@ -11,7 +11,7 @@ async function create(Task, files, model, options) {
 export class Tracker {
   static async load() {
     const t = new Tracker();
-    const files = await FilesetResolver.forVisionTasks('./vendor/wasm');
+    const files = t.files = await FilesetResolver.forVisionTasks('./vendor/wasm');
     t.hands = await create(HandLandmarker, files, './models/hand_landmarker.task', {
       numHands: 2, minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
     });
@@ -19,6 +19,38 @@ export class Tracker {
       outputConfidenceMasks: true, outputCategoryMask: false,
     });
     return t;
+  }
+
+  /** Only loaded once a cover has a cut-out to wear. */
+  loadFace() {
+    return this.loadingFace ??= create(FaceDetector, this.files, './models/face_detector.tflite', { minDetectionConfidence: 0.5 })
+      .then(d => { this.face = d; });
+  }
+
+  /**
+   * The largest face in view. The detector sees a tiny square, so a whole wide frame leaves too
+   * little of you to find. It gets a square crop instead: around the last face, or searching across.
+   */
+  findFace(video, time) {
+    if (!this.face) return null;
+    const W = video.videoWidth, H = video.videoHeight, full = Math.min(W, H);
+    this.crop ??= Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
+    this.cropCtx ??= this.crop.getContext('2d');
+    let side = full, cx = W / 2, cy = H / 2;
+    if (this.last) {
+      side = Math.min(full, Math.max(full * .3, this.last.w * 2.8)); cx = this.last.x; cy = this.last.y;
+    } else {
+      this.search = ((this.search ?? 0) + 1) % 4; // middle, one end, middle, other end
+      if (this.search === 1) { cx = W - side / 2; cy = H - side / 2; } else if (this.search === 3) { cx = cy = side / 2; }
+    }
+    const x = Math.min(W - side, Math.max(0, cx - side / 2)), y = Math.min(H - side, Math.max(0, cy - side / 2)), k = side / 256;
+    this.cropCtx.drawImage(video, x, y, side, side, 0, 0, 256, 256);
+    const all = this.face.detectForVideo(this.crop, time).detections;
+    const best = all.sort((a, b) => b.boundingBox.width - a.boundingBox.width)[0];
+    if (!best) { this.last = null; return null; }
+    const b = best.boundingBox, box = { originX: x + b.originX * k, originY: y + b.originY * k, width: b.width * k, height: b.height * k };
+    this.last = { x: box.originX + box.width / 2, y: box.originY + box.height / 2, w: box.width };
+    return { boundingBox: box, keypoints: best.keypoints.map(p => ({ x: (x + p.x * side) / W, y: (y + p.y * side) / H })) };
   }
 
   findHands(video, time) { return this.hands.detectForVideo(video, time).landmarks ?? []; }

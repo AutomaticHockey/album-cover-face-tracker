@@ -32,14 +32,32 @@ void main(){
   o=vec4(cover(q,ink,side),1.);
 }`;
 
-function program(gl) {
+const STICK_VERT = `#version 300 es
+in vec2 aPos; uniform vec2 uAt, uSize, uRes; uniform float uAngle, uFlip; out vec2 vUV; out vec2 vS;
+void main(){
+  vec2 p=(aPos-.5)*uSize; float c=cos(uAngle), s=sin(uAngle);
+  vec2 q=uAt+vec2(p.x*c-p.y*s,p.x*s+p.y*c); vS=q/uRes;
+  vUV=vec2(uFlip>.5?1.-aPos.x:aPos.x,aPos.y); gl_Position=vec4(vS.x*2.-1.,1.-vS.y*2.,0.,1.);
+}`;
+const STICK_FRAG = `#version 300 es
+precision highp float;
+in vec2 vUV; in vec2 vS; out vec4 o;
+uniform sampler2D uPic, uMask; uniform vec3 uFit; uniform float uBehind;
+void main(){
+  vec4 c=texture(uPic,vUV);                      // colours are already multiplied by alpha
+  if(uBehind>.5){ vec2 s=vS; if(uFit.z>.5) s.x=1.-s.x; c*=1.-smoothstep(.35,.65,texture(uMask,(s-.5)*uFit.xy+.5).r); }
+  o=c;
+}`;
+
+function program(gl, vert = VERT, frag = FRAG) {
   const p = gl.createProgram();
-  for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+  for (const [type, src] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
     const s = gl.createShader(type);
     gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
     gl.attachShader(p, s);
   }
+  gl.bindAttribLocation(p, 0, 'aPos');
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   return p;
@@ -70,6 +88,11 @@ export class Renderer {
       'uGrain', 'uRamp', 'uStops', 'uCount', 'uFx', 'uLevels', 'uCoverSize'])
       this.u[n] = gl.getUniformLocation(this.prog, n);
     gl.uniform1i(this.u.uVideo, 0); gl.uniform1i(this.u.uMask, 1); gl.uniform1i(this.u.uTitle, 2); gl.uniform1i(this.u.uCover, 3); gl.uniform1i(this.u.uGrain, 4);
+    this.stick = program(gl, STICK_VERT, STICK_FRAG);
+    this.su = {};
+    for (const n of ['uAt', 'uSize', 'uRes', 'uAngle', 'uFlip', 'uPic', 'uMask', 'uFit', 'uBehind'])
+      this.su[n] = gl.getUniformLocation(this.stick, n);
+    gl.useProgram(this.stick); gl.uniform1i(this.su.uPic, 5); gl.uniform1i(this.su.uMask, 1); gl.useProgram(this.prog);
     this.covers = new Map(); // look -> texture, rebuilt if the graphics context is lost
     this.video = this.texture(); this.mask = this.texture();
     this.uploadMask(new Float32Array([0]), 1, 1);
@@ -129,11 +152,52 @@ export class Renderer {
     return t;
   }
 
+  forgetSticker(s) {
+    const t = this.covers.get(s);
+    if (t) { this.gl.deleteTexture(t); this.covers.delete(s); }
+  }
+
   forget(look) {
-    for (const k of [look, look.grain]) {
+    for (const k of [look, look.grain, ...(look.stickers ?? [])]) {
       const t = this.covers.get(k);
       if (t) { this.gl.deleteTexture(t); this.covers.delete(k); }
     }
+  }
+
+  stickerTexture(s) {
+    const gl = this.gl;
+    let t = this.covers.get(s);
+    if (!t) {
+      t = this.texture();
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, s.image);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      this.covers.set(s, t);
+    }
+    return t;
+  }
+
+  /** Draws cut-outs on you, but only inside their own cover. Quads are in CSS pixels. */
+  stickers(p, items, fit, W, H) {
+    const gl = this.gl, u = this.su, k = W / innerWidth;
+    gl.useProgram(this.stick);
+    gl.uniform2f(u.uRes, W, H); gl.uniform3f(u.uFit, fit.sx, fit.sy, fit.mirror ? 1 : 0);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(Math.round(p.x * W), Math.round(H - (p.y + p.h) * H), Math.max(0, Math.round(p.w * W)), Math.max(0, Math.round(p.h * H)));
+    gl.activeTexture(gl.TEXTURE5);
+    for (const { sticker, quads } of items) {
+      gl.bindTexture(gl.TEXTURE_2D, this.stickerTexture(sticker));
+      for (const q of quads) {
+        gl.uniform2f(u.uAt, q.x * k, q.y * k); gl.uniform2f(u.uSize, q.w * k, q.h * k);
+        gl.uniform1f(u.uAngle, q.angle); gl.uniform1f(u.uFlip, q.flip ? 1 : 0); gl.uniform1f(u.uBehind, q.behind ? 1 : 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    }
+    gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
+    gl.useProgram(this.prog);
   }
 
   resize() {
@@ -174,6 +238,7 @@ export class Renderer {
       }
       gl.uniform4f(u.uRect, p.x, p.y, p.w, p.h); gl.uniform1i(u.uStyle, kind);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (p.worn?.length) this.stickers(p, p.worn, fit, W, H);
     }
     if (frame) this.outline(frame, W, H);
   }

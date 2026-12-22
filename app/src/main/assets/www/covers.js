@@ -30,6 +30,17 @@ export function study(look, person) {
   setEffect(look, look.effect);
 }
 
+async function toCanvas(blob) {
+  const b = await createImageBitmap(blob), c = shrink(b, b.width, b.height, MAX);
+  b.close();
+  return c;
+}
+
+export async function makeSticker(image) {
+  const small = shrink(image, image.width, image.height, 700);
+  return { image: small, place: 'Face', size: 1, blob: await new Promise(ok => small.toBlob(ok, 'image/png')) };
+}
+
 export async function lookFromBlob(blob, info) {
   const b = await createImageBitmap(blob);
   const look = { kind: KIND.photo, image: shrink(b, b.width, b.height, MAX), ...info };
@@ -40,6 +51,9 @@ export async function lookFromBlob(blob, info) {
   look.grain.getContext('2d').putImageData(new ImageData(s.tile, 256, 256), 0, 0);
   look.texture = .7 * Math.min(1, s.strength / .01, .05 / Math.max(s.strength, .001)); // the tile is stored at double strength
   study(look);
+  look.stickers = [];
+  for (const t of info.saved ?? []) look.stickers.push({ image: await toCanvas(t.blob), place: t.place, size: t.size, blob: t.blob });
+  delete look.saved;
   return look;
 }
 
@@ -68,9 +82,12 @@ async function store(mode, act) {
 }
 export const photos = {
   all: () => store('readonly', s => s.getAll()),
-  async effect(id, effect) {
-    const item = await store('readonly', s => s.get(id));
-    if (item) await store('readwrite', s => s.put({ ...item, effect }));
+  /** Remembers the chosen effect and cut-outs for a cover. */
+  async update(look) {
+    const item = await store('readonly', s => s.get(look.id));
+    if (!item) return;
+    const stickers = look.stickers.map(({ blob, place, size }) => ({ blob, place, size }));
+    await store('readwrite', s => s.put({ ...item, effect: look.effect, stickers }));
   },
   remove: id => store('readwrite', s => s.delete(id)),
   async add(file) {

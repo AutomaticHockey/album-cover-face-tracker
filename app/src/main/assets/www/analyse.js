@@ -14,7 +14,7 @@ function brighten(c, target) {
 }
 
 /** Groups weighted pixels into their main colours. Same picture in, same colours out. */
-function mainColours(px, k) {
+export function mainColours(px, k) {
   const mean = [0, 0, 0]; let total = 0;
   for (const p of px) { total += p.w; for (let i = 0; i < 3; i++) mean[i] += p.c[i] * p.w; }
   let centres = [mean.map(v => v / total)];
