@@ -11,7 +11,7 @@ Point your phone's camera at yourself, stretch a frame between your hands, and e
 3. Pinch both hands for a moment to drop the cover in place. Up to three stay on screen.
 4. Bring your hands together to change style.
 
-Tap the screen for the buttons: Covers, Next, Clear, Flip camera, and Quality (use the smoother setting if it lags).
+Tap the screen for the controls. The picture on the left opens your covers. Set Detail to Low if it lags.
 
 ## Your own covers
 
@@ -28,7 +28,7 @@ Tap Covers > Cut out, then draw a loop around an object with your finger, leavin
 - **Horns:** a mirrored pair
 - **Orbit:** four copies circling your head, passing behind you
 
-**Place** and **Size** on the main screen adjust it. Each cover can hold three cut-outs.
+**Wear on** and **Size** on the main screen adjust it. Each cover can hold three cut-outs.
 
 ## Privacy
 
@@ -64,4 +64,4 @@ npm ci && npm run assets
 
 ## Credits
 
-Hand, face and person tracking models and runtime: [MediaPipe](https://github.com/google-ai-edge/mediapipe) by Google, Apache License 2.0. The models in `www/models` come from the `mediapipe` 0.10.18 Python package.
+Hand, face and person tracking models and runtime: [MediaPipe](https://github.com/google-ai-edge/mediapipe) by Google, Apache License 2.0. Typefaces: Shrikhand and Hanken Grotesk, SIL Open Font License 1.1. The models in `www/models` come from the `mediapipe` 0.10.18 Python package.

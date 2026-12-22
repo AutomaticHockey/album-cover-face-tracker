@@ -36,7 +36,7 @@ export function openCutter(image) {
     if (points.length > 1) {
       g.beginPath(); points.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p.x * big, p.y * big));
       if (!drawing) g.closePath();
-      for (const [c, l] of [['#0d0f0e', 6], ['#7dff8a', 3]]) { g.strokeStyle = c; g.lineWidth = l * big / 1.5; g.stroke(); }
+      for (const [c, l] of [['#18161c', 6], ['#ffd21f', 3]]) { g.strokeStyle = c; g.lineWidth = l * big / 1.5; g.stroke(); }
     }
     $('c-save').disabled = !found || drawing;
   };

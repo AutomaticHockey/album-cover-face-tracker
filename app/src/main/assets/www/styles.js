@@ -1,8 +1,8 @@
 // Three original cover looks, plus the shaders that show real covers. `side` lines appear in front of you, `title` behind you.
 export const STYLES = [
-  { name: 'Paper Sun', title: ['PAPER', 'SUN'], side: 'side a, first light', font: '900 270px Georgia,"Noto Serif",serif' },
-  { name: 'Violet Static', title: ['violet', 'static'], side: 'recorded after midnight', font: '900 260px system-ui,sans-serif' },
-  { name: 'Last Tram', title: ['LAST', 'TRAM'], side: 'line 9 / no return', font: '700 310px "Roboto Condensed","Arial Narrow",sans-serif' },
+  { name: 'Paper Sun', title: ['Paper', 'Sun'], side: 'side a, first light', font: '400 290px Shrikhand,serif' },
+  { name: 'Violet Static', title: ['violet', 'static'], side: 'recorded after midnight', font: '900 290px Hanken,sans-serif' },
+  { name: 'Last Tram', title: ['LAST', 'TRAM'], side: 'line 9 / no return', font: '800 320px Hanken,sans-serif' },
 ];
 
 /** Red channel: big title. Blue: caption label. Green: caption text. */
@@ -15,7 +15,7 @@ export function drawTitle(g, s, n) {
   g.save(); g.scale(k, 1);
   s.title.forEach((t, i) => g.fillText(t, (n * 0.06) / k, n * 0.08 + px * 0.78 + i * px * 0.92));
   g.restore();
-  g.font = '600 40px system-ui,sans-serif';
+  g.font = '650 40px Hanken,sans-serif';
   g.fillStyle = '#00f'; g.fillRect(n * 0.06, n * 0.895, g.measureText(s.side).width + 36, 68);
   g.fillStyle = '#0f0';
   g.fillText(s.side, n * 0.06 + 18, n * 0.895 + 47);
@@ -95,21 +95,29 @@ vec3 myCover(vec2 q, float side){
   vec2 size=uRect.zw*uRes; float a=size.x/size.y;
   vec2 k=a>uCoverAspect?vec2(1.,uCoverAspect/a):vec2(a/uCoverAspect,1.);
   vec3 bg=texture(uCover,(vP-.5)*k+.5).rgb;
-  float m=person(vS), sh=person(vS+vec2(-7.,-7.)*uTexel);
-  bg*=1.-.35*sh*(1.-m);
+  float m=person(vS);
+  // A soft shadow falls from you onto the sleeve.
+  float sh=textureLod(uMask,camUV(vS-vec2(.012,.02)*side*uTexel*2.),4.5).r;
+  bg*=1.-.5*sh*(1.-m);
   if(m<=0.) return bg;
   float flatness=uFx.x, dots=uFx.y, lines=uFx.z;
   vec2 t=uTexel*max(1.,side/420.);
   float l=tone(vS), r=tone(vS+vec2(t.x,0.)*1.5), e=tone(vS-vec2(t.x,0.)*1.5), d=tone(vS+vec2(0.,t.y)*1.5), u=tone(vS-vec2(0.,t.y)*1.5);
   float calm=(l+r+e+d+u)/5.;
+  // Lift the features of a face so they survive being reduced to a few colours.
+  vec2 far=t*7.;
+  float wide=(tone(vS+far)+tone(vS-far)+tone(vS+vec2(far.x,-far.y))+tone(vS-vec2(far.x,-far.y)))*.25;
+  float lift=(calm-wide)*.75; l=clamp(l+lift,0.,1.); calm=clamp(calm+lift,0.,1.);
   float v=mix(l,calm,max(flatness,dots));
   vec2 g=fract(mat2(.866,.5,-.5,.866)*q*62.)-.5;
   v+=dots*(.42-length(g)*1.25)*.34;
-  vec3 me=ramp(v,mix(.15,.018,max(flatness,dots)));
-  me+=(l-luma(me))*.38*(1.-max(flatness,dots));           // keep photographic shading
+  vec3 me=ramp(v,mix(.15,.03,max(flatness,dots)));
+  me+=(l-luma(me))*mix(.38,.10,max(flatness,dots));       // keep some real shading
   float edge=smoothstep(.10,.30,length(vec2(r-e,d-u)));
   me=mix(me,uRamp[0]*.55,edge*lines);
-  me+=(texture(uGrain,vP*uCoverSize/256.).r-.50196)*uFx.w; // the cover's own surface
+  // The cover's own surface, eased off in highlights where it would look like bad skin.
+  me+=(texture(uGrain,vP*uCoverSize/256.).r-.50196)*uFx.w*(1.-.6*smoothstep(.45,.9,l));
+  me+=uRamp[uCount-1]*.22*smoothstep(.75,.35,textureLod(uMask,camUV(vS),3.).r)*(1.-dots); // thin rim of light
   return mix(bg,clamp(me,0.,1.),m);
 }
 vec3 cover(vec2 q, vec3 ink, float side){

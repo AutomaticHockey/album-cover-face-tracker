@@ -3,7 +3,7 @@ import { EFFECTS, KIND, lookFromBlob, makeSticker, photos, setEffect, study, who
 import { openCutter } from './cutter.js';
 import { Gestures, coverFit } from './gestures.js';
 import { Renderer } from './renderer.js';
-import { PLACES, SIZES, arrange, follow, readFace } from './stickers.js';
+import { PLACES, SIZES, Swing, arrange, follow, readFace } from './stickers.js';
 import { STYLES } from './styles.js';
 import { Tracker } from './tracker.js';
 
@@ -17,7 +17,7 @@ const load = k => { try { return localStorage.getItem(k); } catch { return null;
 const state = {
   look: null, panels: [], facing: 'user',
   smooth: load('quality') === 'smooth',
-  face: null, faceTime: 0, wearing: false,
+  peek: 0, face: null, faceTime: 0, wearing: false,
   running: false, frame: 0, stamp: 0, person: false,
 };
 const looks = {
@@ -26,7 +26,7 @@ const looks = {
 };
 const allLooks = () => [...looks.photo, ...looks.builtin];
 state.look = looks.builtin[0];
-const gestures = new Gestures();
+const gestures = new Gestures(), swing = new Swing();
 let renderer, tracker, hintTimer, idleTimer, lastVideoTime = -1, opening = null;
 
 function say(text, ms = 1400) {
@@ -90,10 +90,21 @@ function measure(mask, w, h) {
   if (found) for (const i of [0, 1]) range[i] += (found[i] - range[i]) * .35;
 }
 
+const SIZE_NAMES = ['Small', 'Medium', 'Large', 'Huge'];
+/** Keeps the dock in step with the current cover. */
+function drawBar() {
+  const look = state.look, t = look.stickers?.at(-1);
+  paint($('now'), look, 132);
+  $('now-name').textContent = look.name;
+  $('b-effect').hidden = look.kind !== KIND.photo; $('b-place').hidden = $('b-size').hidden = !t;
+  const show = (id, v) => { $(id).querySelector('b').textContent = v; };
+  show('b-effect', look.effect ?? ''); show('b-quality', state.smooth ? 'Low' : 'High');
+  if (t) { show('b-place', t.place); show('b-size', SIZE_NAMES[SIZES.indexOf(t.size)] ?? 'Medium'); }
+}
+
 function choose(look, quiet) {
   state.look = look;
-  $('b-effect').hidden = look.kind !== KIND.photo;
-  $('b-place').hidden = $('b-size').hidden = !look.stickers?.length;
+  drawBar();
   if (look.kind === KIND.photo) studyPerson(look);
   if (!quiet) say(look.name);
 }
@@ -111,7 +122,7 @@ function place(box, look) {
 }
 
 function stamp(box) {
-  state.panels.push(place(box, state.look));
+  state.panels.push({ ...place(box, state.look), born: performance.now(), out: state.peek });
   if (state.panels.length > MAX_PANELS) state.panels.shift();
   nextStyle();
 }
@@ -157,16 +168,18 @@ function tick(now) {
   const panels = live ? [...state.panels, live] : state.panels;
   state.wearing = panels.some(p => p.look.stickers?.length);
   if (state.wearing && !tracker.face) tracker.loadFace().catch(e => console.warn('Face tracking unavailable', e));
+  const dt = Math.min(100, now - (state.last ?? now)); state.last = now;
+  const lean = swing.step(state.wearing ? state.face : null, dt);
   for (const p of panels) {
     p.worn = state.face && p.look.stickers?.map(t => ({
-      sticker: t, quads: arrange(t.place, t.size, t.image.width / t.image.height, state.face, now),
+      sticker: t, quads: arrange(t.place, t.size, t.image.width / t.image.height, state.face, now, lean),
     }));
   }
-  let frame = state.box && { ...state.box, hot: state.hot };
-  if (live?.look.image) {
-    const gx = 7 / innerWidth, gy = 7 / innerHeight; // keep the outline off the artwork
-    frame = { x: live.x - gx, y: live.y - gy, w: live.w + gx * 2, h: live.h + gy * 2, hot: state.hot };
-  }
+  // The record peeks out as you pinch, then slides out once you let the cover go.
+  state.peek += ((state.hot && live ? .3 : 0) - state.peek) * (1 - Math.exp(-dt / 70));
+  if (live) live.out = state.peek;
+  for (const p of state.panels) p.out += (1 - p.out) * (1 - Math.exp(-dt / 190));
+  const frame = live && { x: live.x, y: live.y, w: live.w, h: live.h, hot: state.hot };
   renderer.draw(video, fit, panels, frame, now, range);
 }
 
@@ -175,6 +188,8 @@ $('start').onclick = async () => {
   button.disabled = true; note.className = '';
   try {
     note.textContent = 'Starting the camera…';
+    // The built-in covers draw their titles with these.
+    await Promise.allSettled(['400 40px Shrikhand', '900 40px Hanken'].map(f => document.fonts.load(f)));
     renderer ??= new Renderer($('stage'));
     renderer.maxScale = state.smooth ? 1 : 1.5;
     await openCamera();
@@ -203,7 +218,7 @@ $('b-effect').onclick = () => {
   const look = state.look;
   if (look.kind !== KIND.photo) return;
   setEffect(look, EFFECTS[(EFFECTS.indexOf(look.effect) + 1) % EFFECTS.length]);
-  say('Effect: ' + look.effect);
+  drawBar();
   remember(look);
 };
 const remember = look => photos.update(look).catch(e => console.warn('Could not save cover', e));
@@ -211,12 +226,12 @@ const remember = look => photos.update(look).catch(e => console.warn('Could not 
 $('b-place').onclick = () => {
   const t = state.look.stickers?.at(-1); if (!t) return;
   t.place = PLACES[(PLACES.indexOf(t.place) + 1) % PLACES.length];
-  say('Place: ' + t.place); remember(state.look);
+  drawBar(); remember(state.look);
 };
 $('b-size').onclick = () => {
   const t = state.look.stickers?.at(-1); if (!t) return;
-  const i = (SIZES.indexOf(t.size) + 1) % SIZES.length;
-  t.size = SIZES[i]; say('Size: ' + ['small', 'medium', 'large', 'huge'][i]); remember(state.look);
+  t.size = SIZES[(SIZES.indexOf(t.size) + 1) % SIZES.length];
+  drawBar(); remember(state.look);
 };
 
 async function cutFrom(look) {
@@ -226,7 +241,7 @@ async function cutFrom(look) {
   look.stickers.push(await makeSticker(piece));
   if (look.stickers.length > MAX_STICKERS) renderer?.forgetSticker(look.stickers.shift());
   remember(look); choose(look, true); wakeBar();
-  say('Tap Place and Size to adjust it', 3500);
+  say('Tap “Wear on” to move it', 3500);
 }
 $('b-clear').onclick = () => { state.panels = []; say('Cleared'); };
 $('b-flip').onclick = () => { state.facing = state.facing === 'user' ? 'environment' : 'user'; reopen(); };
@@ -234,57 +249,78 @@ $('b-quality').onclick = () => {
   state.smooth = !state.smooth;
   save('quality', state.smooth ? 'smooth' : 'sharp');
   renderer.maxScale = state.smooth ? 1 : 1.5;
-  reopen(state.smooth ? 'Smoother, less detail' : 'Sharper, more work for the phone');
+  drawBar();
+  reopen(state.smooth ? 'Runs smoother' : 'Looks sharper');
 };
 addEventListener('pointerdown', wakeBar);
 
 // ---- Covers screen
-function tile(look) {
-  const box = document.createElement('div'), pick = document.createElement('button');
-  box.className = 'tile'; pick.className = 'pick' + (look === state.look ? ' on' : '');
-  pick.setAttribute('aria-label', 'Use ' + look.name);
-  const c = document.createElement('canvas'); c.width = c.height = 240;
+const make = (tag, className, text) => {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text) e.textContent = text;
+  return e;
+};
+
+/** Draws a cover small. Built-in ones get a sketch of what their shader does. */
+function paint(c, look, n) {
   const g = c.getContext('2d');
   if (look.image) {
-    const k = 240 / Math.max(look.image.width, look.image.height);
-    c.width = look.image.width * k; c.height = look.image.height * k;
-    g.drawImage(look.image, 0, 0, c.width, c.height);
-  } else {
-    const [bg, ink] = [['#f2e6c7', '#0d454d'], ['#1a0838', '#fa6ba8'], ['#0d3d47', '#ccfa6b']][look.kind];
-    g.fillStyle = bg; g.fillRect(0, 0, 240, 240);
-    g.fillStyle = ink; g.font = '800 54px system-ui,sans-serif';
-    look.name.split(' ').forEach((w, i) => g.fillText(w, 18, 66 + i * 54, 204));
+    const { width: w, height: h } = look.image, k = n / Math.max(w, h);
+    c.width = w * k; c.height = h * k;
+    g.imageSmoothingQuality = 'high'; g.drawImage(look.image, 0, 0, c.width, c.height);
+    return;
   }
-  pick.append(c);
+  c.width = c.height = n;
+  const [ground, ink, title] = [['#f2e6c7', '#ed6b4d', '#0d454d'], ['#1a0838', '#6b29c7', '#fa6ba8'], ['#05191d', '#16515a', '#ccfa6b']][look.kind];
+  g.fillStyle = ground; g.fillRect(0, 0, n, n); g.fillStyle = g.strokeStyle = ink;
+  if (look.kind === 0) for (let i = 0; i < 18; i++) {
+    const a = i * Math.PI / 9; g.beginPath(); g.moveTo(n / 2, n * .58);
+    g.arc(n / 2, n * .58, n, a, a + Math.PI / 18); g.fill();
+  }
+  if (look.kind === 1) for (let i = 1; i < 9; i++) { g.lineWidth = n * .035; g.beginPath(); g.arc(n / 2, n * .5, i * n * .085, 0, 7); g.stroke(); }
+  if (look.kind === 2) for (let i = 0; i < 12; i++) g.fillRect((i * 37 % 100) / 100 * n, (i * 53 % 80 + 12) / 100 * n, n * .16, n * .09);
+  g.fillStyle = title; g.textBaseline = 'top';
+  look.name.split(' ').forEach((w, i) => {
+    const face = px => look.kind ? `800 ${px}px Hanken,sans-serif` : `400 ${px}px Shrikhand,serif`;
+    g.font = face(n * .27);
+    g.font = face(Math.min(n * .27, n * .27 * n * .86 / g.measureText(w).width));
+    g.fillText(w, n * .07, n * (.07 + i * .25));
+  });
+}
+
+function tile(look) {
+  const box = make('div', 'sleeve' + (look === state.look ? ' on' : ''));
+  const pick = make('button', 'pick'), art = make('canvas');
+  pick.setAttribute('aria-label', 'Use ' + look.name);
+  paint(art, look, 420); pick.append(make('span', 'disc'), art);
   pick.onclick = () => { choose(look); closeSheet(); };
-  const name = document.createElement('span'), sub = document.createElement('span');
-  name.textContent = look.name; sub.textContent = look.sub ?? ''; sub.className = 'sub';
-  box.append(pick, name, sub);
-  if (look.kind === KIND.photo) {
-    const drop = document.createElement('button');
-    drop.className = 'drop'; drop.textContent = 'Remove';
-    drop.onclick = async () => {
-      await photos.remove(look.id);
-      retire([look]); looks.photo = looks.photo.filter(l => l !== look);
-      drawSheet();
-    };
-    const cut = document.createElement('button');
-    cut.className = 'drop'; cut.textContent = 'Cut out'; cut.onclick = () => cutFrom(look);
-    const cuts = document.createElement('div'); cuts.className = 'cuts';
+  box.append(pick, make('span', 'name', look.name));
+  if (look.kind !== KIND.photo) return box;
+
+  const cut = make('button', 'plain', 'Cut out'), drop = make('button', 'bin', 'Remove'), acts = make('div', 'acts');
+  cut.onclick = () => cutFrom(look);
+  drop.onclick = async () => {
+    await photos.remove(look.id);
+    retire([look]); looks.photo = looks.photo.filter(l => l !== look);
+    drawSheet();
+  };
+  acts.append(cut, drop); box.append(acts);
+  if (look.stickers.length) {
+    const cuts = make('div', 'cuts');
     for (const t of look.stickers) {
-      const b = document.createElement('button'), m = document.createElement('canvas');
-      b.setAttribute('aria-label', 'Remove this cut-out'); m.width = m.height = 68;
-      const k = 68 / Math.max(t.image.width, t.image.height), tw = t.image.width * k, th = t.image.height * k;
-      m.getContext('2d').drawImage(t.image, (68 - tw) / 2, (68 - th) / 2, tw, th); b.append(m);
+      const b = make('button'), m = make('canvas'), g = m.getContext('2d');
+      b.setAttribute('aria-label', 'Remove this cut-out'); m.width = m.height = 108;
+      const k = 108 / Math.max(t.image.width, t.image.height), w = t.image.width * k, h = t.image.height * k;
+      g.drawImage(t.image, (108 - w) / 2, (108 - h) / 2, w, h); b.append(m);
       b.onclick = () => {
         look.stickers = look.stickers.filter(x => x !== t); renderer?.forgetSticker(t);
         remember(look); if (look === state.look) choose(look, true);
-        drawSheet(); 
+        drawSheet();
       };
       cuts.append(b);
     }
-    if (look.stickers.length) { const n = document.createElement('span'); n.className = 'sub'; n.textContent = 'Tap to remove'; box.append(cuts, n); }
-    box.append(cut, drop);
+    acts.before(cuts);
   }
   return box;
 }
@@ -297,13 +333,23 @@ function retire(old) {
 }
 
 function drawSheet() {
-  for (const k of ['photo', 'builtin']) $('g-' + k).replaceChildren(...looks[k].map(tile));
+  const add = make('div', 'sleeve'), button = make('button', '', 'Add covers from your phone');
+  button.id = 's-add'; button.onclick = () => $('s-file').click();
+  add.append(button);
+  const crate = $('crate'), at = crate.scrollLeft;
+  crate.replaceChildren(add, ...allLooks().map(tile));
+  crate.scrollLeft = at;
 }
 const closeSheet = () => { $('sheet').hidden = true; wakeBar(); };
 
-$('b-covers').onclick = () => { drawSheet(); $('sheet').hidden = false; };
+$('b-covers').onclick = () => {
+  hint.classList.remove('on');
+  drawSheet(); $('sheet').hidden = false;
+  // Start with the current cover in view.
+  const on = $('crate').querySelector('.on');
+  if (on) $('crate').scrollLeft = on.offsetLeft - $('crate').clientWidth / 2 + on.offsetWidth / 2;
+};
 $('s-close').onclick = closeSheet;
-$('s-add').onclick = () => $('s-file').click();
 $('s-file').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   let failed = 0, last;
@@ -320,6 +366,8 @@ $('s-file').onchange = async e => {
 
 // Clear logins left over from versions that connected to Spotify.
 try { Object.keys(localStorage).filter(k => k.startsWith('spotify.')).forEach(k => localStorage.removeItem(k)); } catch {}
+
+document.fonts.ready.then(drawBar);
 
 (async () => {
   try {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; media-src blob:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; media-src blob:; form-action 'none'; base-uri 'none'">
 <title>Album Hands</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="app.css">
@@ -15,26 +15,20 @@
 <div id="hint" role="status"></div>
 
 <nav id="bar" hidden>
-  <button id="b-covers">Covers</button>
+  <button id="b-covers" aria-label="Covers"><canvas id="now" width="132" height="132"></canvas><span id="now-name"></span></button>
   <button id="b-style">Next</button>
-  <button id="b-effect" hidden>Effect</button>
-  <button id="b-place" hidden>Place</button>
-  <button id="b-size" hidden>Size</button>
+  <button id="b-effect" hidden><small>Effect</small><b></b></button>
+  <button id="b-place" hidden><small>Wear on</small><b></b></button>
+  <button id="b-size" hidden><small>Size</small><b></b></button>
   <button id="b-clear">Clear</button>
   <button id="b-flip">Flip</button>
-  <button id="b-quality">Quality</button>
+  <button id="b-quality"><small>Detail</small><b></b></button>
 </nav>
 
 <section id="sheet" hidden>
-  <header><h2>Covers</h2><button id="s-close">Done</button></header>
-  <div>
-    <h3>Your pictures</h3>
-    <p>You appear in front of these, styled to match. Cut something out of a cover to wear it.</p>
-    <div class="row"><button id="s-add">Add from phone</button></div>
-    <input id="s-file" type="file" accept="image/*" multiple hidden>
-    <div class="grid" id="g-photo"></div>
-  </div>
-  <div><h3>Built in</h3><div class="grid" id="g-builtin"></div></div>
+  <header><h2>Covers</h2><p>Tap one to use it. Cut something out of a cover to wear it.</p><button id="s-close" class="plain">Done</button></header>
+  <input id="s-file" type="file" accept="image/*" multiple hidden>
+  <div id="crate"></div>
 </section>
 
 <section id="cutter" hidden>
@@ -43,20 +37,22 @@
     <h2>Cut out</h2>
     <p id="c-help" role="status"></p>
     <h3>Trim background</h3>
-    <div class="row"><button id="c-exact">Off</button><button id="c-normal">Normal</button><button id="c-tight">More</button></div>
-    <div class="row"><button id="c-save">Use it</button><button id="c-cancel">Cancel</button></div>
+    <div class="seg"><button id="c-exact">Off</button><button id="c-normal">Normal</button><button id="c-tight">More</button></div>
+    <div class="row"><button id="c-save" class="go">Use it</button><button id="c-cancel" class="plain">Cancel</button></div>
   </div>
 </section>
 
 <section id="intro">
-  <h1>Album Hands</h1>
-  <ul>
-    <li><b>Both hands up</b> to stretch the frame</li>
-    <li><b>Pinch both hands</b> to drop the cover</li>
-    <li><b>Bring your hands together</b> to change style</li>
-  </ul>
-  <button id="start">Start camera</button>
-  <p id="note">Prop your phone up sideways. Everything stays on this phone.</p>
+  <div class="record"><span class="disc"></span><h1>Album Hands</h1></div>
+  <div class="words">
+    <ol>
+      <li><b>Hold up both hands</b> to stretch a cover between them</li>
+      <li><b>Pinch both hands</b> to drop it in place</li>
+      <li><b>Bring your hands together</b> for the next cover</li>
+    </ol>
+    <button id="start" class="go">Start camera</button>
+    <p id="note">Prop your phone up sideways. Everything stays on this phone.</p>
+  </div>
 </section>
 <script type="module" src="main.js"></script>
 </body>
