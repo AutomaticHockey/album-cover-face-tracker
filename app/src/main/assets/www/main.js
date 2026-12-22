@@ -1,8 +1,7 @@
 import { levels } from './analyse.js';
-import { EFFECTS, KIND, lookFromBlob, lookFromSpotify, photos, setEffect, study, wholeCover } from './covers.js';
+import { EFFECTS, KIND, lookFromBlob, photos, setEffect, study, wholeCover } from './covers.js';
 import { Gestures, coverFit } from './gestures.js';
 import { Renderer } from './renderer.js';
-import * as spotify from './spotify.js';
 import { STYLES } from './styles.js';
 import { Tracker } from './tracker.js';
 
@@ -19,10 +18,10 @@ const state = {
   running: false, frame: 0, stamp: 0, person: false,
 };
 const looks = {
-  spotify: [], photo: [],
+  photo: [],
   builtin: STYLES.map((s, i) => ({ kind: i, name: s.name, sub: s.side })),
 };
-const allLooks = () => [...looks.spotify, ...looks.photo, ...looks.builtin];
+const allLooks = () => [...looks.photo, ...looks.builtin];
 state.look = looks.builtin[0];
 const gestures = new Gestures();
 let renderer, tracker, hintTimer, idleTimer, lastVideoTime = -1, opening = null;
@@ -103,7 +102,7 @@ function nextStyle() {
 /** Real covers keep their own shape; the built-in looks fill the frame. */
 function place(box, look) {
   const r = look.image
-    ? wholeCover(box, look.image.width / look.image.height, innerWidth, innerHeight, look.link ? 44 : 0) : box;
+    ? wholeCover(box, look.image.width / look.image.height, innerWidth, innerHeight) : box;
   return { x: r.x, y: r.y, w: r.w, h: r.h, look };
 }
 
@@ -111,21 +110,6 @@ function stamp(box) {
   state.panels.push(place(box, state.look));
   if (state.panels.length > MAX_PANELS) state.panels.shift();
   nextStyle();
-}
-
-let credited = '';
-function credit(panels) {
-  const shown = [...new Set(panels.map(p => p.look).filter(l => l.link))];
-  const key = shown.map(l => l.link).join();
-  if (key === credited) return;
-  credited = key;
-  $('credit').replaceChildren(...shown.map(l => spotifyLink(l, `${l.name}, ${l.sub}: Listen on Spotify`)));
-}
-
-function spotifyLink(look, text) {
-  const a = document.createElement('a');
-  a.href = look.link; a.textContent = text;
-  return a;
 }
 
 function tick(now) {
@@ -165,9 +149,7 @@ function tick(now) {
     const gx = 7 / innerWidth, gy = 7 / innerHeight; // keep the outline off the artwork
     frame = { x: live.x - gx, y: live.y - gy, w: live.w + gx * 2, h: live.h + gy * 2, hot: state.hot };
   }
-  const wash = panels.findLast(p => p.look.kind === KIND.spotify)?.look.palette;
-  renderer.draw(video, fit, panels, frame, now, wash, range);
-  credit(panels);
+  renderer.draw(video, fit, panels, frame, now, range);
 }
 
 $('start').onclick = async () => {
@@ -238,7 +220,6 @@ function tile(look) {
   const name = document.createElement('span'), sub = document.createElement('span');
   name.textContent = look.name; sub.textContent = look.sub ?? ''; sub.className = 'sub';
   box.append(pick, name, sub);
-  if (look.link) box.append(spotifyLink(look, 'Listen on Spotify'));
   if (look.kind === KIND.photo) {
     const drop = document.createElement('button');
     drop.className = 'drop'; drop.textContent = 'Remove';
@@ -260,44 +241,12 @@ function retire(old) {
 }
 
 function drawSheet() {
-  for (const k of ['spotify', 'photo', 'builtin']) $('g-' + k).replaceChildren(...looks[k].map(tile));
-  const on = spotify.connected();
-  $('s-setup').hidden = on; $('s-refresh').hidden = $('s-out').hidden = !on;
-  $('s-id').value ||= spotify.clientId() ?? '';
+  for (const k of ['photo', 'builtin']) $('g-' + k).replaceChildren(...looks[k].map(tile));
 }
-function status(text, bad) { $('s-status').textContent = text; $('s-status').className = bad ? 'err' : ''; }
 const closeSheet = () => { $('sheet').hidden = true; wakeBar(); };
-
-async function loadSpotify(jump) {
-  if (!spotify.connected()) {
-    status('Paste the Client ID from your Spotify developer app to connect.'); return drawSheet();
-  }
-  status('Loading your covers…');
-  try {
-    const found = await spotify.weeklyCovers();
-    const made = (await Promise.allSettled(found.map(lookFromSpotify))).filter(r => r.status === 'fulfilled').map(r => r.value);
-    if (found.length && !made.length) throw new Error('Could not load the cover pictures.');
-    const using = state.look.link;
-    retire(looks.spotify); looks.spotify = made;
-    const same = made.find(l => l.link === using);
-    if (jump && made.length) choose(made[0], true); else if (same) choose(same, true);
-    status(made.length ? 'Your most played artists of the last 7 days, topped up from the last 4 weeks.'
-                       : 'No recent plays found. Play something on Spotify, then refresh.');
-  } catch (e) {
-    status(e instanceof TypeError ? 'No connection to Spotify. Check your internet, then refresh.' : e.message, true);
-  }
-  drawSheet();
-}
 
 $('b-covers').onclick = () => { drawSheet(); $('sheet').hidden = false; };
 $('s-close').onclick = closeSheet;
-$('s-refresh').onclick = () => loadSpotify();
-$('s-out').onclick = () => { spotify.signOut(); retire(looks.spotify); looks.spotify = []; loadSpotify(); };
-$('s-setup').onsubmit = async e => {
-  e.preventDefault();
-  try { location.href = await spotify.loginUrl($('s-id').value.trim()); status('Finish logging in, then come back here.'); }
-  catch (err) { status(err.message, true); }
-};
 $('s-add').onclick = () => $('s-file').click();
 $('s-file').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
@@ -313,11 +262,8 @@ $('s-file').onchange = async e => {
   if (failed) say(failed === 1 ? 'One picture could not be opened' : failed + ' pictures could not be opened', 3000);
 };
 
-// The Android wrapper calls this when Spotify sends you back.
-window.albumHandsReturn = async link => {
-  try { await spotify.finishLogin(link); await loadSpotify(true); say('Spotify connected', 2500); }
-  catch (e) { status(e.message, true); drawSheet(); say(e.message, 5000); }
-};
+// Clear logins left over from versions that connected to Spotify.
+try { Object.keys(localStorage).filter(k => k.startsWith('spotify.')).forEach(k => localStorage.removeItem(k)); } catch {}
 
 (async () => {
   try {
@@ -327,7 +273,6 @@ window.albumHandsReturn = async link => {
     }
     if (looks.photo.length) choose(looks.photo[0], true);
   } catch (e) { console.warn('Saved pictures unavailable', e); }
-  loadSpotify(true);
 })();
 
 // The camera is released while the app is in the background.
