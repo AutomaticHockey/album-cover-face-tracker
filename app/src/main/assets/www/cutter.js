@@ -4,7 +4,7 @@ import { cutout } from './cutout.js';
 const $ = id => document.getElementById(id);
 const WORK = 420; // the trimming runs on a small copy; the result is cut from the full picture
 
-/** Resolves with a canvas holding the cut-out, or null if cancelled. */
+/** Resolves with the cut-out and where it sat on the cover (0..1), or null if cancelled. */
 export function openCutter(image) {
   const view = $('c-view'), g = view.getContext('2d'), box = $('cutter');
   const k = WORK / Math.max(image.width, image.height);
@@ -67,7 +67,7 @@ export function openCutter(image) {
       const x = Math.floor(b.x * s), y = Math.floor(b.y * s), cw = Math.min(image.width - x, Math.ceil(b.w * s)), ch = Math.min(image.height - y, Math.ceil(b.h * s));
       const out = document.createElement('canvas'); out.width = cw; out.height = ch;
       out.getContext('2d').drawImage(full, -x, -y);
-      close(out);
+      close({ image: out, rect: { x: x / image.width, y: y / image.height, w: cw / image.width, h: ch / image.height } });
     };
   });
 }

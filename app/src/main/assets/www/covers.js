@@ -1,5 +1,7 @@
 // Everything that turns a picture into something the renderer can use.
 import { analyse, surface } from './analyse.js';
+import { cast, faceTexture, stripTexture } from './scene.js';
+import { think } from './think.js';
 
 export const KIND = { photo: 3 };
 const MAX = 1024;
@@ -30,15 +32,44 @@ export function study(look, person) {
   setEffect(look, look.effect);
 }
 
+const canvasOf = (rgba, w, h) => {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').putImageData(new ImageData(rgba, w, h), 0, 0);
+  return c;
+};
+
+/**
+ * Works out who is on the cover, removes them, and keeps what you need to take their place.
+ * `look.scene` is null when there is nobody to replace.
+ */
+export async function makeScene(look, mask, mw, mh, faces) {
+  const { width: w, height: h } = look.image, rgba = look.image.getContext('2d').getImageData(0, 0, w, h).data;
+  // Cutting a character out of a cover is a good sign that it is the star of it.
+  const cuts = look.stickers.filter(t => t.rect); let taken = null;
+  if (cuts.length) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 256;
+    for (const t of cuts) g.drawImage(t.image, t.rect.x * 256, t.rect.y * 256, t.rect.w * 256, t.rect.h * 256);
+    taken = { w: 256, h: 256, a: g.getImageData(0, 0, 256, 256).data.filter((_, i) => i % 4 === 3) };
+  }
+  const r = await think(rgba, w, h, mask, mw, mh, faces, look.stickers.length > 0, taken);
+  if (!r.found) return null;
+  return {
+    ground: canvasOf(r.ground, w, h), face: r.face,
+    extras: r.extras && r.face ? { image: canvasOf(r.extras, w, h) } : null,
+    strips: r.look && stripTexture(r.look), map: r.look && faceTexture(r.look),
+    natural: r.look?.natural ? 1 : 0, cut: Math.min(1, Math.max(0, ((r.look?.cut ?? 0) - .12) / .1)), cast: cast(rgba),
+  };
+}
+
 async function toCanvas(blob) {
   const b = await createImageBitmap(blob), c = shrink(b, b.width, b.height, MAX);
   b.close();
   return c;
 }
 
-export async function makeSticker(image) {
+export async function makeSticker({ image, rect }) {
   const small = shrink(image, image.width, image.height, 700);
-  return { image: small, place: 'Face', size: 1, blob: await new Promise(ok => small.toBlob(ok, 'image/png')) };
+  return { image: small, rect, place: 'Face', size: 1, blob: await new Promise(ok => small.toBlob(ok, 'image/png')) };
 }
 
 export async function lookFromBlob(blob, info) {
@@ -52,7 +83,7 @@ export async function lookFromBlob(blob, info) {
   look.texture = .7 * Math.min(1, s.strength / .01, .05 / Math.max(s.strength, .001)); // the tile is stored at double strength
   study(look);
   look.stickers = [];
-  for (const t of info.saved ?? []) look.stickers.push({ image: await toCanvas(t.blob), place: t.place, size: t.size, blob: t.blob });
+  for (const t of info.saved ?? []) look.stickers.push({ image: await toCanvas(t.blob), place: t.place, size: t.size, rect: t.rect, blob: t.blob });
   delete look.saved;
   return look;
 }
@@ -86,8 +117,8 @@ export const photos = {
   async update(look) {
     const item = await store('readonly', s => s.get(look.id));
     if (!item) return;
-    const stickers = look.stickers.map(({ blob, place, size }) => ({ blob, place, size }));
-    await store('readwrite', s => s.put({ ...item, effect: look.effect, stickers }));
+    const stickers = look.stickers.map(({ blob, place, size, rect }) => ({ blob, place, size, rect }));
+    await store('readwrite', s => s.put({ ...item, effect: look.effect, shown: look.shown, stickers }));
   },
   remove: id => store('readwrite', s => s.delete(id)),
   async add(file) {

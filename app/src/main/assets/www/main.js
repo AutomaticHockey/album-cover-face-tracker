@@ -1,19 +1,20 @@
 import { levels } from './analyse.js';
 import { Beat, Listener } from './beat.js';
 import { Clip, canRecord, canSave, savePhoto } from './capture.js';
-import { EFFECTS, KIND, lookFromBlob, makeSticker, photos, setEffect, study, wholeCover } from './covers.js';
+import { EFFECTS, KIND, lookFromBlob, makeScene, makeSticker, photos, setEffect, study, wholeCover } from './covers.js';
 import { openCutter } from './cutter.js';
 import { Gestures, coverFit } from './gestures.js';
 import { FLIP, Pace, around, flip, land } from './motion.js';
 import { Renderer } from './renderer.js';
-import { PLACES, SIZES, Swing, arrange, follow, readFace } from './stickers.js';
+import { readYou } from './scene.js';
+import { PLACES, SIZES, Swing, arrange, follow, readFace, transplant } from './stickers.js';
 import { STYLES } from './styles.js';
 import { Tracker } from './tracker.js';
 
 const $ = id => document.getElementById(id);
 const video = $('cam'), hint = $('hint'), bar = $('bar');
 const MAX_CLIP = 3 * 60 * 1000;
-const MAX_PANELS = 3, MAX_STICKERS = 3;
+const MAX_PANELS = 3, MAX_STICKERS = 3, MAX_SCENES = 6;
 
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const load = k => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -72,16 +73,34 @@ function explain(e) {
   return 'Could not start: ' + (e?.message ?? e);
 }
 
-/** Finds the person on a cover with the cutout model the app already has, and copies their colours. */
-function studyPerson(look) {
+/** Studies a cover the first time it is used: who is on it, their colours, and what is behind them. */
+async function studyPerson(look) {
   if (!tracker || look.studied) return;
   look.studied = true;
-  state.stamp += 1;
+  const clock = () => state.stamp += 1;
   try {
-    tracker.findPerson(look.image, state.stamp, (d, w, h) => study(look, (u, v) =>
-      d[Math.min(h - 1, Math.floor(v * h)) * w + Math.min(w - 1, Math.floor(u * w))]));
+    let mask;
+    tracker.findPerson(look.image, clock(), (d, w, h) => { mask = [Float32Array.from(d), w, h]; });
+    if (!mask) return;
+    const [d, w, h] = mask;
+    study(look, (u, v) => d[Math.min(h - 1, Math.floor(v * h)) * w + Math.min(w - 1, Math.floor(u * w))]);
+    await tracker.loadFace();
+    look.scene = await makeScene(look, d, w, h, tracker.facesOn(look.image, clock));
+    // Rebuilt backgrounds are big, so only the most recent few are kept.
+    scenes.push(look);
+    while (scenes.length > MAX_SCENES) {
+      const old = scenes.find(l => l !== state.look && !state.panels.some(p => p.look === l)); if (!old) break;
+      forgetScene(old);
+    }
+    if (look === state.look) drawBar();
   } catch (e) { console.warn('Could not study cover', e); }
 }
+const scenes = [];
+function forgetScene(look) {
+  if (scenes.includes(look)) scenes.splice(scenes.indexOf(look), 1);
+  renderer?.forgetScene(look.scene); look.scene = null; look.studied = false;
+}
+const starring = look => !!look.scene && !look.shown;
 
 // Brightness range of you on camera, checked a couple of times a second.
 const probe = document.createElement('canvas'); probe.width = 48; probe.height = 27;
@@ -96,15 +115,35 @@ function measure(mask, w, h) {
   if (found) for (const i of [0, 1]) range[i] += (found[i] - range[i]) * .35;
 }
 
+// A closer look around your face: your skin tone, and the light on your skin, hair and clothes.
+const near = document.createElement('canvas'); near.width = near.height = 64;
+const nearCtx = near.getContext('2d', { willReadFrequently: true });
+const you = { skin: [.62, .46, .38], zones: [[.12, .8], [.04, .4], [.05, .7]], face: null, seen: 0 };
+function readCloseUp(mask, mw, mh, fit) {
+  const f = state.face, W = video.videoWidth, H = video.videoHeight; if (!f) return;
+  // The face is tracked in screen pixels; the camera picture may be mirrored and cropped.
+  const sx = f.x / innerWidth, cx = (((fit.mirror ? 1 - sx : sx) - .5) * fit.sx + .5) * W, cy = ((f.y / innerHeight - .5) * fit.sy + .5) * H;
+  const fw = f.width / innerWidth * fit.sx * W, side = fw * 3, x0 = cx - side / 2, y0 = cy - side * .42;
+  nearCtx.fillStyle = '#000'; nearCtx.fillRect(0, 0, 64, 64); nearCtx.drawImage(video, x0, y0, side, side, 0, 0, 64, 64);
+  const at = i => [x0 + (i % 64 + .5) / 64 * side, y0 + ((i / 64 | 0) + .5) / 64 * side];
+  const found = readYou(nearCtx.getImageData(0, 0, 64, 64).data, i => {
+    const [x, y] = at(i); return x >= 0 && y >= 0 && x < W && y < H && mask[Math.floor(y / H * mh) * mw + Math.floor(x / W * mw)] > .7;
+  }, i => { const [x, y] = at(i); return [(x - cx) / fw, (y - cy) / fw]; });
+  if (!found) return;
+  const k = you.seen++ ? .2 : 1, ease = (a, b) => a + (b - a) * k;
+  you.skin = you.skin.map((v, i) => ease(v, found.skin[i]));
+  you.zones = you.zones.map((z, i) => found.zones[i] ? z.map((v, q) => ease(v, found.zones[i][q])) : z);
+}
+
 const SIZE_NAMES = ['Small', 'Medium', 'Large', 'Huge'];
 /** Keeps the dock in step with the current cover. */
 function drawBar() {
   const look = state.look, t = look.stickers?.at(-1);
   paint($('now'), look, 132);
   $('now-name').textContent = look.name;
-  $('b-effect').hidden = look.kind !== KIND.photo; $('b-place').hidden = $('b-size').hidden = !t;
+  $('b-effect').hidden = look.kind !== KIND.photo; $('b-star').hidden = !look.scene; $('b-place').hidden = $('b-size').hidden = !t;
   const show = (id, v) => { $(id).querySelector('b').textContent = v; };
-  show('b-effect', look.effect ?? ''); show('b-quality', state.smooth ? 'Low' : 'High'); show('b-music', state.music ? 'On' : 'Off');
+  show('b-effect', look.effect ?? ''); show('b-star', look.shown ? 'Shown' : 'Removed'); show('b-quality', state.smooth ? 'Low' : 'High'); show('b-music', state.music ? 'On' : 'Off');
   if (t) { show('b-place', t.place); show('b-size', SIZE_NAMES[SIZES.indexOf(t.size)] ?? 'Medium'); }
 }
 
@@ -166,6 +205,7 @@ function tick(now) {
       tracker.findPerson(video, ++state.stamp, (d, w, h) => {
         renderer.uploadMask(d, w, h);
         if (state.frame % 15 < 2 && state.look.kind === KIND.photo) measure(d, w, h);
+        if (state.starring && (state.frame % 6 < 2 || !you.seen)) readCloseUp(d, w, h, fit);
       });
       state.person = true;
     }
@@ -185,21 +225,26 @@ function tick(now) {
     } else state.turn = null;
     panels.push(around(shown, 1 + .022 * pulse));
   }
-  state.wearing = panels.some(p => p.look.stickers?.length);
+  for (const p of panels) p.star = starring(p.look);
+  state.starring = panels.some(p => p.star && p.look.scene.strips);
+  state.wearing = state.starring || panels.some(p => p.look.stickers?.length);
   if (state.wearing && !tracker.face) tracker.loadFace().catch(e => console.warn('Face tracking unavailable', e));
   const dt = Math.min(100, now - (state.last ?? now)); state.last = now;
   const lean = swing.step(state.wearing ? state.face : null, dt);
   for (const p of panels) {
+    const own = p.star && state.face && p.look.scene.extras;
     p.worn = state.face && p.look.stickers?.map(t => ({
       sticker: t, quads: arrange(t.place, t.size, t.image.width / t.image.height, state.face, now, lean).map(q => ({ ...q, w: q.w * (1 + .10 * pulse), h: q.h * (1 + .10 * pulse) })),
     }));
+    if (own) p.worn = [{ sticker: own, quads: transplant(p.look.scene.face, p.look.image.width / p.look.image.height, state.face, lean) }, ...p.worn];
   }
   // The record peeks out as you pinch, then slides out once you let the cover go.
   state.peek += ((state.hot && live ? .3 : 0) - state.peek) * (1 - Math.exp(-dt / 70));
   for (const p of state.panels) p.out += (1 - p.out) * (1 - Math.exp(-dt / 190));
   if (live) panels.at(-1).out = state.turn ? 0 : state.peek;
   const frame = live && !clip && !photoWanted && { x: live.x, y: live.y, w: live.w, h: live.h, hot: state.hot };
-  renderer.draw(video, fit, panels, frame, now, range, pulse);
+  you.face = state.face;
+  renderer.draw(video, fit, panels, frame, now, range, pulse, you);
   // The picture only exists until the browser shows it, so a photo has to be taken right here.
   if (photoWanted) { const done = photoWanted; photoWanted = null; $('stage').toBlob(done, 'image/jpeg', .94); }
   if (clip) $('clock').textContent = clockText(now - clip.from);
@@ -219,7 +264,8 @@ $('start').onclick = async () => {
     await openCamera();
     note.textContent = 'Loading hand tracking…';
     tracker ??= await Tracker.load();
-    looks.photo.forEach(studyPerson);
+    if (state.look.kind === KIND.photo) studyPerson(state.look);
+    tracker.loadFace().catch(e => console.warn('Face tracking unavailable', e));
     if (state.music) await listen().catch(e => { state.music = false; console.warn(e); });
     drawBar();
     $('intro').hidden = true; bar.hidden = false; $('shutter').hidden = !canSave; $('b-record').hidden = !canRecord;
@@ -303,6 +349,10 @@ $('b-effect').onclick = () => {
   drawBar();
   remember(look);
 };
+$('b-star').onclick = () => {
+  state.look.shown = !state.look.shown;
+  drawBar(); remember(state.look);
+};
 const remember = look => photos.update(look).catch(e => console.warn('Could not save cover', e));
 // Both act on the cut-out added last.
 $('b-place').onclick = () => {
@@ -322,6 +372,7 @@ async function cutFrom(look) {
   if (!piece) { $('sheet').hidden = false; return; }
   look.stickers.push(await makeSticker(piece));
   if (look.stickers.length > MAX_STICKERS) renderer?.forgetSticker(look.stickers.shift());
+  forgetScene(look); // the cut-out has to come off the cover too
   remember(look); choose(look, true); wakeBar();
   say('Tap “Wear on” to move it', 3500);
 }
@@ -397,7 +448,7 @@ function tile(look) {
       g.drawImage(t.image, (108 - w) / 2, (108 - h) / 2, w, h); b.append(m);
       b.onclick = () => {
         look.stickers = look.stickers.filter(x => x !== t); renderer?.forgetSticker(t);
-        remember(look); if (look === state.look) choose(look, true);
+        forgetScene(look); remember(look); if (look === state.look) choose(look, true);
         drawSheet();
       };
       cuts.append(b);
@@ -411,7 +462,7 @@ function tile(look) {
 function retire(old) {
   state.panels = state.panels.filter(p => !old.includes(p.look));
   if (old.includes(state.look)) choose(looks.builtin[0], true);
-  old.forEach(l => renderer?.forget(l));
+  old.forEach(l => { forgetScene(l); renderer?.forget(l); });
 }
 
 function drawSheet() {
@@ -438,7 +489,7 @@ $('s-file').onchange = async e => {
   for (const f of files) {
     try {
       const p = await photos.add(f);
-      looks.photo.push(last = await lookFromBlob(p.blob, { id: p.id, name: p.name, sub: 'Your picture', effect: p.effect, saved: p.stickers }));
+      looks.photo.push(last = await lookFromBlob(p.blob, { id: p.id, name: p.name, sub: 'Your picture', effect: p.effect, shown: p.shown, saved: p.stickers }));
     } catch (err) { console.warn(err); failed++; }
   }
   if (last) choose(last, true);
@@ -454,7 +505,7 @@ document.fonts.ready.then(drawBar);
 (async () => {
   try {
     for (const p of await photos.all()) {
-      try { looks.photo.push(await lookFromBlob(p.blob, { id: p.id, name: p.name, sub: 'Your picture', effect: p.effect, saved: p.stickers })); }
+      try { looks.photo.push(await lookFromBlob(p.blob, { id: p.id, name: p.name, sub: 'Your picture', effect: p.effect, shown: p.shown, saved: p.stickers })); }
       catch (e) { console.warn(e); }
     }
     if (looks.photo.length) choose(looks.photo[0], true);

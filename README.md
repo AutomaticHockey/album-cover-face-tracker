@@ -27,6 +27,17 @@ Tap Covers > Add from phone. You appear in front of the picture, treated to matc
 
 The match is measured, not generated: the app finds the person on the cover, takes their main colours, checks whether the art is flat or photographic, and lifts its surface texture. Tap **Effect** to override it with Smooth, Poster, Dots or Lines.
 
+### You become the cover
+
+When a cover has a person on it, the app takes them out and puts you in their place:
+
+1. Finds the person with the same small model that cuts you out, plus loose hair and sleeves it missed.
+2. Rebuilds the background behind them. Plain ones are blended; busy ones are rebuilt from patches of the rest of the picture.
+3. Keeps things on their head, such as horns or dark glasses, and pins them to your face.
+4. Colours your skin, hair and clothes from theirs, including blocks of face paint or collage. Where the cover shows ordinary skin of any shade, your own skin shows instead.
+
+This happens once per cover, on the phone, in the background. Set **Original** to Shown to bring the person back. For covers starring a character, cut the character out: it leaves the cover and you wear it.
+
 ### Wear something from a cover
 
 Tap Covers > Cut out, then draw a loop around an object with your finger, leaving a small gap. The app trims the background and sticks the object to you:
@@ -53,6 +64,9 @@ A small Android wrapper around a web page in `app/src/main/assets/www`:
 | `styles.js` | The three cover looks, as shaders |
 | `analyse.js` | Measures a cover's colours, flatness and texture |
 | `covers.js` | Prepares and stores the pictures you add |
+| `understand.js` | Works out who is on a cover, what they wear, and the colours of each part |
+| `erase.js` | Rebuilds the background behind them |
+| `scene.js`, `think.js`, `brain.js` | Prepare that for drawing, on a background thread |
 | `cutout.js`, `cutter.js` | Trim an object off a cover, and the screen for circling it |
 | `stickers.js` | Attaches cut-outs to your face |
 | `capture.js` | Records clips and photos |

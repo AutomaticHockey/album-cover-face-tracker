@@ -91,6 +91,39 @@ vec3 ramp(float l, float w){
   for(int i=1;i<6;i++){ if(i>=uCount) break; c=mix(c,uRamp[i],smoothstep(uStops[i-1]-w,uStops[i-1]+w,l)); }
   return c;
 }
+// Taking the place of the person on the cover: skin, hair and clothes each borrow from their own.
+vec4 strip(float row, float t){ return texture(uStrips,vec2(mix(.5,63.5,t)/64.,(row+.5)/4.)); }
+vec2 tint(vec3 c){ float l=luma(c)+.08; return vec2(c.r-c.g,c.g-c.b)/l; }
+vec3 inTheirPlace(float side){
+  vec2 t=uTexel*max(1.,side/420.);
+  vec3 c=cam(vS), n=cam(vS+vec2(t.x,0.)*1.5), e=cam(vS-vec2(t.x,0.)*1.5), d=cam(vS+vec2(0.,t.y)*1.5), u=cam(vS-vec2(0.,t.y)*1.5);
+  vec3 calm=(c+n+e+d+u)/5.; vec2 far=t*7.;
+  float wide=luma(cam(vS+far)+cam(vS-far)+cam(vS+vec2(far.x,-far.y))+cam(vS-vec2(far.x,-far.y)))*.25;
+  float L=luma(uYou), l=luma(calm), sharp=luma(c)-l;
+  // Where this spot is on your face, in face widths from between your eyes.
+  vec2 p=vS*uRes-uFace.xy; float cs=cos(uFace.w), sn=sin(uFace.w); p=vec2(p.x*cs+p.y*sn,p.y*cs-p.x*sn)/uFace.z;
+  float inFace=uFaceOn*(1.-smoothstep(.85,1.15,length(vec2(p.x/.42,(p.y-.17)/mix(.50,.56,step(.17,p.y))))));
+  float alike=(1.-smoothstep(.28,.50,distance(tint(calm),tint(uYou))))*smoothstep(.28,.46,l/L);
+  // Fair and brown hair is close to skin in colour, so around the head go by position instead.
+  float crown=uFaceOn*(1.-smoothstep(1.0,1.2,length(vec2(p.x/.98,(p.y+.12)/.95))))*(1.-smoothstep(.30,.48,p.y));
+  float skin=max(inFace*smoothstep(.20,.36,l/L),alike*(1.-crown)), below=mix(1.,smoothstep(.52,.74,p.y),uFaceOn);
+  // Your own colours, brought into the cover's light.
+  vec3 own=calm+sharp; own=clamp(own*clamp(.62/max(L,.05),1.,1.7),0.,1.); own=mix(own,smoothstep(0.,1.,own),.45)*uCast;
+  float lift=(l-wide)*.9+sharp*1.2;
+  #define T(z) clamp((l-uZone[z].x)/max(uZone[z].y-uZone[z].x,.1)+lift,0.,1.)
+  float ts=T(0);
+  vec3 theirs=strip(0.,ts).rgb, skinC=mix(theirs,own,uNatural);
+  if(uFaceOn>.5){
+    vec2 m=p/(2.*1.15)+.5; float in01=step(0.,m.x)*step(m.x,1.)*step(0.,m.y)*step(m.y,1.); m=clamp(m,vec2(.004),vec2(.996));
+    vec4 block=texture(uFaceMap,vec2(m.x,m.y*.5)); vec3 w=texture(uFaceMap,vec2(m.x,.5+m.y*.5)).rgb*in01*inFace;
+    vec3 painted=block.rgb*mix(.28,1.35,ts)+pow(ts,6.)*.22;
+    skinC=mix(skinC,painted,w.b); skinC=mix(skinC,own*.92,w.g*(1.-uNatural));
+    skinC=mix(skinC,vec3(.93,.92,.89),block.a*uCut*in01*smoothstep(.2,.7,inFace)*.8);
+  }
+  vec4 h=strip(1.,T(1)), g=strip(2.,T(2));
+  vec3 hairC=mix(own,h.rgb,h.a), wearC=mix(own,g.rgb,g.a);
+  return mix(mix(hairC,wearC,below),skinC,skin);
+}
 vec3 myCover(vec2 q, float side){
   vec2 size=uRect.zw*uRes; float a=size.x/size.y;
   vec2 k=a>uCoverAspect?vec2(1.,uCoverAspect/a):vec2(a/uCoverAspect,1.);
@@ -98,8 +131,14 @@ vec3 myCover(vec2 q, float side){
   float m=person(vS);
   // A soft shadow falls from you onto the sleeve.
   float sh=textureLod(uMask,camUV(vS-vec2(.012,.02)*side*uTexel*2.),4.5).r;
-  bg*=1.-.5*sh*(1.-m);
+  bg*=1.-mix(.5,.32,uScene)*sh*(1.-m);
   if(m<=0.) return bg;
+  if(uScene>.5){
+    vec3 you=inTheirPlace(side);
+    you+=(texture(uGrain,vP*uCoverSize/256.).r-.50196)*uFx.w*.9;
+    you*=1.+.10*uBeat;
+    return mix(bg,clamp(you,0.,1.),m);
+  }
   float flatness=uFx.x, dots=uFx.y, lines=uFx.z;
   vec2 t=uTexel*max(1.,side/420.);
   float l=tone(vS), r=tone(vS+vec2(t.x,0.)*1.5), e=tone(vS-vec2(t.x,0.)*1.5), d=tone(vS+vec2(0.,t.y)*1.5), u=tone(vS-vec2(0.,t.y)*1.5);

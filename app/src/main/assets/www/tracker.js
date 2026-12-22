@@ -53,6 +53,29 @@ export class Tracker {
     return { boundingBox: box, keypoints: best.keypoints.map(p => ({ x: (x + p.x * side) / W, y: (y + p.y * side) / H })) };
   }
 
+  /** Every face on a still picture. Tried at several sizes, since the detector likes faces neither tiny nor huge. */
+  facesOn(image, clock) {
+    const W = image.width, H = image.height, c = document.createElement('canvas'), g = c.getContext('2d'), out = [];
+    c.width = c.height = 256;
+    const search = (x0, y0, side, fine) => {
+      const k = 256 / side;
+      g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256); g.drawImage(image, -x0 * k, -y0 * k, W * k, H * k);
+      return this.face.detectForVideo(c, clock()).detections.map(d => {
+        const b = d.boundingBox, at = p => [(p.x * side + x0) / W, (p.y * side + y0) / H];
+        return { fine, score: d.categories[0].score, x: (b.originX / k + x0) / W, y: (b.originY / k + y0) / H, w: b.width / k / W, h: b.height / k / H, eyes: d.keypoints.slice(0, 2).map(at) };
+      });
+    };
+    for (const zoom of [1, 1.5, 2.2]) { const side = Math.max(W, H) * zoom; out.push(...search((W - side) / 2, (H - side) / 2, side, false)); }
+    // Look again the way your own face is measured, so positions on the cover and on you agree.
+    let best = [...out].sort((a, b) => b.score - a.score)[0];
+    for (let n = 0; n < 3 && best; n++) {
+      const side = best.w * W * 2.8, found = search((best.x + best.w / 2) * W - side / 2, (best.y + best.h / 2) * H - side / 2, side, true).sort((a, b) => b.score - a.score)[0];
+      if (!found) break;
+      out.push(best = found);
+    }
+    return out;
+  }
+
   findHands(video, time) { return this.hands.detectForVideo(video, time).landmarks ?? []; }
 
   /** Calls `use(data, width, height)` with the chance each pixel is a person. */

@@ -11,7 +11,8 @@ uniform sampler2D uVideo, uMask, uTitle;
 uniform vec4 uRect; uniform vec3 uFit; uniform vec2 uRes, uTexel;
 uniform sampler2D uCover, uGrain;
 uniform vec3 uRamp[6]; uniform float uStops[6]; uniform int uCount; uniform vec4 uFx; uniform vec2 uLevels, uCoverSize;
- uniform float uCoverAspect;
+uniform sampler2D uStrips, uFaceMap; uniform vec4 uFace; uniform vec3 uYou, uCast; uniform vec2 uZone[3];
+uniform float uCoverAspect, uScene, uFaceOn, uNatural, uCut;
 uniform float uTime, uBeat, uDim, uTurn; uniform int uStyle;
 vec2 camUV(vec2 s){ if(uFit.z>.5) s.x=1.-s.x; return (s-.5)*uFit.xy+.5; }
 vec3 cam(vec2 s){ return texture(uVideo,camUV(s)).rgb; }
@@ -133,10 +134,11 @@ export class Renderer {
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
     for (const n of ['uRect', 'uFit', 'uRes', 'uTexel', 'uTime', 'uBeat', 'uStyle', 'uVideo', 'uMask', 'uTitle',
-      'uCover', 'uCoverAspect',
+      'uCover', 'uCoverAspect', 'uStrips', 'uFaceMap', 'uFace', 'uYou', 'uCast', 'uZone', 'uScene', 'uFaceOn', 'uNatural', 'uCut',
       'uDim', 'uTurn', 'uGrain', 'uRamp', 'uStops', 'uCount', 'uFx', 'uLevels', 'uCoverSize'])
       this.u[n] = gl.getUniformLocation(this.prog, n);
     gl.uniform1i(this.u.uVideo, 0); gl.uniform1i(this.u.uMask, 1); gl.uniform1i(this.u.uTitle, 2); gl.uniform1i(this.u.uCover, 3); gl.uniform1i(this.u.uGrain, 4);
+    gl.uniform1i(this.u.uStrips, 8); gl.uniform1i(this.u.uFaceMap, 9);
     this.stick = program(gl, STICK_VERT, STICK_FRAG);
     this.su = {};
     for (const n of ['uAt', 'uSize', 'uRes', 'uAngle', 'uFlip', 'uPic', 'uMask', 'uFit', 'uBehind', 'uShadow'])
@@ -212,15 +214,27 @@ export class Renderer {
     this.maskFresh = false;
   }
 
-  coverTexture(look) {
+  /** Small data pictures made while studying a cover. */
+  dataTexture(data, w, h) {
     const gl = this.gl;
-    let t = this.covers.get(look);
+    let t = this.covers.get(data);
     if (!t) {
       t = this.texture();
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, look.image);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      this.covers.set(data, t);
+    }
+    return t;
+  }
+
+  coverTexture(image) {
+    const gl = this.gl;
+    let t = this.covers.get(image);
+    if (!t) {
+      t = this.texture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      this.covers.set(look, t);
+      this.covers.set(image, t);
     }
     return t;
   }
@@ -243,8 +257,16 @@ export class Renderer {
     if (t) { this.gl.deleteTexture(t); this.covers.delete(s); }
   }
 
+  forgetScene(s) {
+    for (const k of [s?.ground, s?.extras, s?.strips, s?.map]) {
+      const t = this.covers.get(k);
+      if (t) { this.gl.deleteTexture(t); this.covers.delete(k); }
+    }
+  }
+
   forget(look) {
-    for (const k of [look, look.grain, ...(look.stickers ?? [])]) {
+    this.forgetScene(look.scene);
+    for (const k of [look.image, look.grain, ...(look.stickers ?? [])]) {
       const t = this.covers.get(k);
       if (t) { this.gl.deleteTexture(t); this.covers.delete(k); }
     }
@@ -301,7 +323,7 @@ export class Renderer {
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
   }
 
-  draw(video, fit, panels, frame, time, levels, beat = 0) {
+  draw(video, fit, panels, frame, time, levels, beat = 0, you = null) {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     this.resize();
@@ -324,12 +346,23 @@ export class Renderer {
       this.record(p, W, H, time);
       if (image) {
         gl.activeTexture(gl.TEXTURE3);
-        gl.bindTexture(gl.TEXTURE_2D, this.coverTexture(p.look));
+        gl.bindTexture(gl.TEXTURE_2D, this.coverTexture(p.star ? p.look.scene.ground : image));
         gl.uniform1f(u.uCoverAspect, image.width / image.height * (p.squash ?? 1));
         gl.activeTexture(gl.TEXTURE4);
         gl.bindTexture(gl.TEXTURE_2D, this.grainTexture(p.look));
         gl.uniform3fv(u.uRamp, match.ramp); gl.uniform1fv(u.uStops, match.stops);
         gl.uniform1i(u.uCount, match.count); gl.uniform4fv(u.uFx, fx);
+        // Only Auto swaps you in with their colours; the other effects keep their own treatment.
+        const s = p.star && p.look.scene.strips && p.look.effect === 'Auto' && you ? p.look.scene : null;
+        gl.uniform1f(u.uScene, s ? 1 : 0);
+        if (s) {
+          const k = W / innerWidth, f = you.face;
+          gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.dataTexture(s.strips, 64, 4));
+          gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.dataTexture(s.map, 256, 512));
+          gl.uniform1f(u.uFaceOn, f ? 1 : 0); gl.uniform4f(u.uFace, (f?.x ?? 0) * k, (f?.y ?? 0) * k, (f?.width ?? 1) * k, f?.tilt ?? 0);
+          gl.uniform3fv(u.uYou, you.skin); gl.uniform2fv(u.uZone, you.zones.flat());
+          gl.uniform3fv(u.uCast, s.cast); gl.uniform1f(u.uNatural, s.natural); gl.uniform1f(u.uCut, s.cut);
+        }
         gl.uniform2fv(u.uLevels, levels); gl.uniform2f(u.uCoverSize, image.width, image.height);
       } else {
         gl.activeTexture(gl.TEXTURE2);

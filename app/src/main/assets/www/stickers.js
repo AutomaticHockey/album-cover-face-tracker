@@ -41,6 +41,12 @@ export class Swing {
   }
 }
 
+/** Something lifted off the cover's own head, put on yours in the same position. `on` is the face it came from. */
+export function transplant(on, aspect, face, swing = 0) {
+  const w = face.width / on.w * 1.12, h = w / aspect, a = face.tilt - on.tilt + swing * .25, x = (.5 - on.x) * w, y = (.5 - on.y) * h;
+  return [{ x: face.x + x * Math.cos(a) - y * Math.sin(a), y: face.y + x * Math.sin(a) + y * Math.cos(a), w, h, angle: a }];
+}
+
 /** @returns quads: centre x, y, size w, h, angle, flip, and whether they pass behind you */
 export function arrange(place, size, aspect, face, time, swing = 0) {
   const f = face.width, up = { x: Math.sin(face.tilt), y: -Math.cos(face.tilt) }, side = { x: -up.y, y: up.x };
